@@ -1023,10 +1023,9 @@ export const AdminConsoleView: React.FC<{
                   className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs"
                 >
                   <option value="/">Dashboard</option>
-                  <option value="/submit">Submit Video</option>
+                  <option value="/submit">Drop Channel or Video Link</option>
+                  <option value="/plans">Promote ($1 VIP)</option>
                   <option value="/campaigns">My Campaigns</option>
-                  <option value="/seo">SEO &amp; Competitors</option>
-                  <option value="/plans">Plans &amp; Services</option>
                   <option value="/reports">Reports</option>
                   <option value="/profile">Profile &amp; Settings</option>
                 </select>

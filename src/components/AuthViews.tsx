@@ -190,10 +190,10 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
             </div>
             <div className="pt-3 flex flex-wrap justify-center lg:justify-start gap-x-5 gap-y-2 text-xs text-slate-500">
               <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> YouTube Data API v3
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> Channel or Video Link
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> Gemini SEO Intelligence
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> $1 Creator VIP Membership
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> Policy-Compliant Promotion
@@ -205,16 +205,16 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
             <WelcomeHeroIllustration />
             <div className="mt-6 grid grid-cols-3 gap-3 text-center">
               <div className="rounded-2xl bg-white border border-slate-200 p-3">
-                <p className="text-xs text-slate-500">Baseline</p>
-                <p className="text-sm font-bold text-slate-900 mt-0.5">Immutable</p>
+                <p className="text-xs text-slate-500">Drop Link</p>
+                <p className="text-sm font-bold text-slate-900 mt-0.5">Channel / Video</p>
               </div>
               <div className="rounded-2xl bg-white border border-slate-200 p-3">
-                <p className="text-xs text-slate-500">SEO Engine</p>
-                <p className="text-sm font-bold text-blue-700 mt-0.5">Gemini AI</p>
+                <p className="text-xs text-slate-500">Creator VIP</p>
+                <p className="text-sm font-bold text-blue-700 mt-0.5">$1.00 Only</p>
               </div>
               <div className="rounded-2xl bg-white border border-slate-200 p-3">
-                <p className="text-xs text-slate-500">Durations</p>
-                <p className="text-sm font-bold text-slate-900 mt-0.5">1 / 7 / 30d</p>
+                <p className="text-xs text-slate-500">Checkout</p>
+                <p className="text-sm font-bold text-slate-900 mt-0.5">Flutterwave</p>
               </div>
             </div>
           </div>
@@ -251,7 +251,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             {screen === 'login' && 'Sign in with your email and password to continue'}
-            {screen === 'register' && 'Start tracking baseline stats and optimizing your videos'}
+            {screen === 'register' && 'Drop your channel or video link and launch your $1 promotion'}
             {screen === 'forgot' &&
               (resetStep === 'request'
                 ? 'Enter your account email to generate a reset code'

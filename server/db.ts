@@ -1083,16 +1083,39 @@ async function runInitDatabase(): Promise<void> {
   await db.execute(
     `UPDATE packages
      SET description = ?, deliverables_json = ?
-     WHERE code = 'vip_membership' AND updated_at = created_at`,
+     WHERE code = 'vip_membership'
+       AND (description LIKE '%after dropping your video and channel link%' OR deliverables_json LIKE '%to promote your video%')`,
     [
-      'Pay your $1 membership fee after dropping your video and channel link so our team can promote your video on our platform.',
+      'Pay your $1 membership fee after dropping your YouTube channel link or video link so we can promote it on our platform.',
       JSON.stringify([
-        '$1.00 membership fee to promote your video',
-        'Video link & YouTube channel link sent directly to our promotion team',
+        '$1.00 membership fee to promote your channel or video',
+        'Channel link or video link sent directly to our promotion team',
         'Campaign status updates & activity tracking on your dashboard',
         '30-day Creator VIP Club member badge',
       ]),
     ]
+  );
+
+  // Migrate legacy factory Gemini/SEO default strings without overwriting custom branding edits
+  await db.execute(
+    `UPDATE system_settings
+     SET value = 'Drop your YouTube channel link or video link, join Creator VIP Club for $1 via Flutterwave, and promote your content directly on our platform.'
+     WHERE key = 'site_hero_description' AND value LIKE '%Gemini SEO recommendations%'`
+  );
+  await db.execute(
+    `UPDATE system_settings
+     SET value = 'International YouTube creator discovery and direct promotion platform by Vantage Talent Search Global.'
+     WHERE key = 'site_meta_description' AND value LIKE '%Gemini-powered SEO intelligence%'`
+  );
+  await db.execute(
+    `UPDATE system_settings
+     SET value = 'Global YouTube Creator Promotion'
+     WHERE key = 'site_splash_subtitle' AND value = 'YouTube Creator Growth & SEO Intelligence'`
+  );
+  await db.execute(
+    `UPDATE system_settings
+     SET value = 'Welcome to Vantage Reach, {name}! Drop your YouTube channel link or video link and complete your $1 Creator VIP promotion so our team can promote your content globally.'
+     WHERE key = 'site_welcome_notif_message' AND value LIKE '%unlock Gemini SEO insights%'`
   );
 
   const superRoleRow = await db.queryOne<{ id: number; permissions_json: string }>(
@@ -1184,13 +1207,13 @@ async function seedInitialData(): Promise<void> {
       'vip_membership',
       'promotion',
       'Creator VIP Club',
-      'Pay your $1 membership fee after dropping your video and channel link so our team can promote your video on our platform.',
+      'Pay your $1 membership fee after dropping your YouTube channel link or video link so we can promote it on our platform.',
       30,
       1.0,
       1600,
       [
-        '$1.00 membership fee to promote your video',
-        'Video link & YouTube channel link sent directly to our promotion team',
+        '$1.00 membership fee to promote your channel or video',
+        'Channel link or video link sent directly to our promotion team',
         'Campaign status updates & activity tracking on your dashboard',
         '30-day Creator VIP Club member badge',
       ],
@@ -1381,13 +1404,13 @@ async function seedInitialData(): Promise<void> {
     ['site_hero_headline', 'Your YouTube Growth Partner — Smarter, Measurable, Global.', 0, 'Primary landing hero headline'],
     [
       'site_hero_description',
-      'Submit your YouTube videos, preserve immutable baseline performance snapshots, benchmark real search competitors, and generate structured Gemini SEO recommendations alongside legitimate promotion campaigns.',
+      'Drop your YouTube channel link or video link, join Creator VIP Club for $1 via Flutterwave, and promote your content directly on our platform.',
       0,
       'Primary landing hero description',
     ],
     [
       'site_meta_description',
-      'International YouTube creator discovery, legitimate promotion campaign management, competitor research, and Gemini-powered SEO intelligence by Vantage Talent Search Global.',
+      'International YouTube creator discovery and direct promotion platform by Vantage Talent Search Global.',
       0,
       'SEO meta & OpenGraph description',
     ],
@@ -1397,7 +1420,7 @@ async function seedInitialData(): Promise<void> {
     ['site_theme_color', '#2563EB', 0, 'Primary brand accent and browser theme color (#RRGGBB)'],
     ['site_splash_enabled', '1', 0, 'Show branded launch splash screen briefly on initial boot (1 or 0)'],
     ['site_splash_title', 'Vantage Reach', 0, 'Title displayed on the app launch splash screen'],
-    ['site_splash_subtitle', 'YouTube Creator Growth & SEO Intelligence', 0, 'Subtitle displayed on the launch splash screen'],
+    ['site_splash_subtitle', 'Global YouTube Creator Promotion', 0, 'Subtitle displayed on the launch splash screen'],
     ['site_splash_bg_color', '#FFFFFF', 0, 'Background color of the launch splash screen (#RRGGBB)'],
     ['site_splash_text_color', '#0F172A', 0, 'Primary text color on the launch splash screen (#RRGGBB)'],
     ['site_splash_accent_color', '#2563EB', 0, 'Accent spinner/progress color on the launch splash screen (#RRGGBB)'],
@@ -1406,7 +1429,7 @@ async function seedInitialData(): Promise<void> {
     ['site_welcome_notif_title', 'Welcome to Vantage Reach', 0, 'Default welcome notification title for creators'],
     [
       'site_welcome_notif_message',
-      'Welcome to Vantage Reach, {name}! We are excited to help grow your channel globally. Submit your first YouTube video to lock in a live baseline snapshot, compare search competitors, and unlock Gemini SEO insights.',
+      'Welcome to Vantage Reach, {name}! Drop your YouTube channel link or video link and complete your $1 Creator VIP promotion so our team can promote your content globally.',
       0,
       'Default welcome notification message ({name} inserts creator name)',
     ],

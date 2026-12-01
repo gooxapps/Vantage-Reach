@@ -56,7 +56,7 @@ export const ReportsView: React.FC<{ selectedVideoId: number | null; onSelectVid
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center max-w-xl mx-auto">
         <h1 className="text-xl font-bold text-slate-900">Performance Reports</h1>
         <p className="text-sm text-slate-500 mt-2">
-          Submit a YouTube video to start capturing baseline and periodic snapshots for downloadable reporting.
+          Drop a YouTube channel or video link and launch a promotion to view reports and exports.
         </p>
       </div>
     );

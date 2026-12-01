@@ -362,11 +362,11 @@ export async function verifyPaymentOnServer(
           );
           await tx.execute(
             `INSERT INTO notifications (user_id, title, message, category, link_path)
-             VALUES (?, ?, ?, 'billing', '/intelligence')`,
+             VALUES (?, ?, ?, 'billing', '/campaigns')`,
             [
               payment.user_id,
               `Welcome to ${cmpPkg?.name || 'Creator VIP Club'}!`,
-              `Your $1 Creator VIP Club membership (${payment.tx_ref}) is now active! Your video has been placed in our priority discovery queue.`,
+              `Your $1 Creator VIP Club membership (${payment.tx_ref}) is now active! Your channel or video is queued for promotion on our platform.`,
             ]
           );
         } else {

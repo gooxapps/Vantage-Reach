@@ -12,9 +12,9 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   tagline: 'Grow · Rank · Earn Globally',
   heroHeadline: 'Your YouTube Growth Partner — Smarter, Measurable, Global.',
   heroDescription:
-    'Submit your YouTube videos, preserve immutable baseline performance snapshots, benchmark real search competitors, and generate structured Gemini SEO recommendations alongside legitimate promotion campaigns.',
+    'Drop your YouTube channel link or video link, join Creator VIP Club for $1 via Flutterwave, and promote your content directly on our platform.',
   metaDescription:
-    'International YouTube creator discovery, legitimate promotion campaign management, competitor research, and Gemini-powered SEO intelligence by Vantage Talent Search Global.',
+    'International YouTube creator discovery and direct promotion platform by Vantage Talent Search Global.',
   footerText: 'Vantage Reach · Operated by Vantage Talent Search Global',
   supportEmail: 'support@vantagereach.global',
   logoUrl: '',
@@ -22,7 +22,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   themeColor: '#2563EB',
   splashEnabled: true,
   splashTitle: 'Vantage Reach',
-  splashSubtitle: 'YouTube Creator Growth & SEO Intelligence',
+  splashSubtitle: 'Global YouTube Creator Promotion',
   splashBgColor: '#FFFFFF',
   splashTextColor: '#0F172A',
   splashAccentColor: '#2563EB',
@@ -30,7 +30,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   splashImageUrl: '',
   welcomeNotifTitle: 'Welcome to Vantage Reach',
   welcomeNotifMessage:
-    'Welcome to Vantage Reach, {name}! We are excited to help grow your channel globally. Submit your first YouTube video to lock in a live baseline snapshot, compare search competitors, and unlock Gemini SEO insights.',
+    'Welcome to Vantage Reach, {name}! Drop your YouTube channel link or video link and complete your $1 Creator VIP promotion so our team can promote your content globally.',
   announcementBanner: '',
   registrationsOpen: true,
   updatedAt: '',
