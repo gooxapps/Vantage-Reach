@@ -16,6 +16,7 @@ import {
   Plus,
   PlusCircle,
   Rocket,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import { ProfileView } from './components/ProfileView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReportsView } from './components/ReportsView';
 import { SubmitVideoView } from './components/SubmitVideoView';
+import { VantageBuilderView } from './components/VantageBuilderView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   ApiError,
@@ -47,9 +49,9 @@ import { initVisitorTracker, trackScreenView } from './lib/visitorTracker';
 import { disconnectFirebaseGoogleAuth } from './lib/youtubeAuth';
 import type { NotificationRecord, UserSession } from './types';
 
-type NavTab = 'dashboard' | 'discover' | 'submit' | 'plans' | 'campaigns' | 'reports' | 'profile';
+type NavTab = 'dashboard' | 'discover' | 'builder' | 'submit' | 'plans' | 'campaigns' | 'reports' | 'profile';
 
-const VALID_TABS: NavTab[] = ['dashboard', 'discover', 'submit', 'plans', 'campaigns', 'reports', 'profile'];
+const VALID_TABS: NavTab[] = ['dashboard', 'discover', 'builder', 'submit', 'plans', 'campaigns', 'reports', 'profile'];
 const ACTIVE_TAB_KEY = 'vr_active_tab';
 
 function getInitials(fullName: string, email: string): string {
@@ -425,6 +427,7 @@ export default function App() {
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
     { id: 'discover', label: 'Discover', icon: Compass },
+    { id: 'builder', label: 'Vantage Builder', icon: Sparkles },
     { id: 'submit', label: 'Drop Link', icon: PlusCircle },
     { id: 'plans', label: 'VIP Membership', icon: Crown },
     { id: 'campaigns', label: 'My Campaigns', icon: Rocket },
@@ -739,6 +742,9 @@ export default function App() {
               onUserUpdated={() => void refreshMe(false)}
               onNavigate={handleNavigate}
             />
+          )}
+          {activeTab === 'builder' && (
+            <VantageBuilderView user={user} onNavigate={handleNavigate} />
           )}
           {activeTab === 'submit' && (
             <SubmitVideoView
