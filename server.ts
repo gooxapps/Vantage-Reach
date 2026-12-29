@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   clearSessionCookie,
+  loadUserById,
   rateLimit,
   requireAdmin,
   requireAuth,
@@ -40,6 +41,7 @@ import {
   parseFlexibleYouTubeLink,
   searchYouTubeCompetitors,
   validateYouTubeChannelUrl,
+  verifyGoogleYouTubeToken,
 } from './server/youtube.ts';
 import {
   getAdminVisitorAnalytics,
@@ -88,6 +90,8 @@ function normalizeVideoRow(row: Record<string, any> | undefined | null) {
       row.baseline_subscribers !== undefined ? toNullableNum(row.baseline_subscribers) : undefined,
     snapshot_count: row.snapshot_count !== undefined ? Number(row.snapshot_count || 0) : undefined,
     seo_count: row.seo_count !== undefined ? Number(row.seo_count || 0) : undefined,
+    campaign_count: row.campaign_count !== undefined ? Number(row.campaign_count || 0) : undefined,
+    active_campaign_status: row.active_campaign_status ? String(row.active_campaign_status) : null,
   };
 }
 
@@ -497,6 +501,7 @@ app.post(
         permissions: [],
         isVip: false,
         vipExpiresAt: null,
+        youtubeChannel: null,
       },
     });
   })
@@ -549,9 +554,10 @@ app.post(
     const vipExpiry = row.vip_expires_at ? String(row.vip_expires_at).trim() : '';
     const isVip = row.vip_status === 'active' && (!vipExpiry || new Date(vipExpiry).getTime() > Date.now());
 
+    const authedUser = await loadUserById(userId);
     res.json({
       sessionToken: token,
-      user: {
+      user: authedUser || {
         id: userId,
         email: row.email,
         fullName: row.full_name,
@@ -560,8 +566,126 @@ app.post(
         permissions,
         isVip,
         vipExpiresAt: vipExpiry || null,
+        youtubeChannel: null,
       },
     });
+  })
+);
+
+app.post(
+  '/api/auth/google-youtube',
+  rateLimit('auth-google', 20, 60_000),
+  asyncHandler(async (req, res) => {
+    try {
+      const accessToken = String(req.body?.accessToken || '').trim();
+      if (!accessToken) {
+        return res.status(400).json({ error: 'Google access token is required.' });
+      }
+
+      const verified = await verifyGoogleYouTubeToken(accessToken);
+      const existing = await db.queryOne<{ id: number; status: string }>(
+        `SELECT id, status FROM users WHERE email = ?`,
+        [verified.email]
+      );
+
+      let userId: number;
+      if (existing) {
+        if (existing.status !== 'active') {
+          return res.status(403).json({ error: 'This account is suspended. Contact Vantage Reach support.' });
+        }
+        userId = Number(existing.id);
+        if (verified.channel) {
+          await db.execute(
+            `UPDATE user_profiles
+             SET youtube_channel_id = ?,
+                 youtube_channel_title = ?,
+                 youtube_channel_handle = ?,
+                 youtube_channel_avatar = ?,
+                 youtube_channel_url = ?,
+                 youtube_verified = 1,
+                 channel_handle = CASE WHEN COALESCE(channel_handle, '') = '' THEN ? ELSE channel_handle END,
+                 full_name = CASE WHEN COALESCE(full_name, '') = '' THEN ? ELSE full_name END,
+                 updated_at = ${sqlNow()}
+             WHERE user_id = ?`,
+            [
+              verified.channel.id,
+              verified.channel.title,
+              verified.channel.handle,
+              verified.channel.avatar,
+              verified.channel.url,
+              verified.channel.handle || verified.channel.title,
+              verified.fullName,
+              userId,
+            ]
+          );
+        }
+      } else {
+        const siteConfig = await getPublicSiteConfig();
+        if (!siteConfig.registrationsOpen) {
+          return res.status(403).json({
+            error: 'New creator account registrations are currently paused by the site administrator.',
+          });
+        }
+        const randomPasswordHash = hashPasswordSync(crypto.randomBytes(24).toString('hex'));
+        const welcomeTitle = siteConfig.welcomeNotifTitle;
+        const welcomeBody = formatWelcomeMessage(siteConfig.welcomeNotifMessage, verified.fullName);
+        userId = await db.transaction(async (tx) => {
+          const uid = await tx.insert(`INSERT INTO users (email, password_hash) VALUES (?, ?)`, [
+            verified.email,
+            randomPasswordHash,
+          ]);
+          await tx.execute(
+            `INSERT INTO user_profiles (
+               user_id, full_name, country, channel_handle,
+               youtube_channel_id, youtube_channel_title, youtube_channel_handle,
+               youtube_channel_avatar, youtube_channel_url, youtube_verified
+             ) VALUES (?, ?, 'United States', ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              uid,
+              verified.fullName,
+              verified.channel?.handle || verified.channel?.title || '',
+              verified.channel?.id || '',
+              verified.channel?.title || '',
+              verified.channel?.handle || '',
+              verified.channel?.avatar || verified.googleAvatar || '',
+              verified.channel?.url || '',
+              verified.channel ? 1 : 0,
+            ]
+          );
+          await tx.execute(
+            `INSERT INTO notifications (user_id, title, message, category, link_path)
+             VALUES (?, ?, ?, 'system', '/submit')`,
+            [uid, welcomeTitle, welcomeBody]
+          );
+          return uid;
+        });
+      }
+
+      const authedUser = await loadUserById(userId);
+      if (!authedUser) {
+        return res.status(401).json({ error: 'Unable to sign into account.' });
+      }
+      const token = signSessionToken(userId, authedUser.email);
+      setSessionCookie(res, token, req);
+      await writeAuditLog(
+        userId,
+        authedUser.email,
+        existing ? 'user_google_youtube_login' : 'user_google_youtube_registered',
+        'user',
+        userId,
+        { youtubeVerified: Boolean(verified.channel), channelId: verified.channel?.id || '' },
+        req.ip || ''
+      );
+
+      res.json({
+        sessionToken: token,
+        user: authedUser,
+        youtubeChannelFound: Boolean(verified.channel),
+      });
+    } catch (err: any) {
+      const status = typeof err.status === 'number' ? err.status : 400;
+      res.status(status).json({ error: err.message || 'Google / YouTube sign-in failed.' });
+    }
   })
 );
 
@@ -667,7 +791,10 @@ app.get(
   requireAuth,
   asyncHandler(async (req: AuthRequest, res) => {
     const profile = await db.queryOne(
-      `SELECT u.id, u.email, u.created_at, p.full_name, p.phone, p.country, p.channel_handle, p.notify_email, p.notify_in_app
+      `SELECT u.id, u.email, u.created_at, p.full_name, p.phone, p.country, p.channel_handle,
+              p.notify_email, p.notify_in_app,
+              p.youtube_channel_id, p.youtube_channel_title, p.youtube_channel_handle,
+              p.youtube_channel_avatar, p.youtube_channel_url, p.youtube_verified
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id = u.id
        WHERE u.id = ?`,
@@ -698,11 +825,91 @@ app.put(
       ]
     );
     const updated = await db.queryOne(
-      `SELECT u.id, u.email, u.created_at, p.full_name, p.phone, p.country, p.channel_handle, p.notify_email, p.notify_in_app
+      `SELECT u.id, u.email, u.created_at, p.full_name, p.phone, p.country, p.channel_handle,
+              p.notify_email, p.notify_in_app,
+              p.youtube_channel_id, p.youtube_channel_title, p.youtube_channel_handle,
+              p.youtube_channel_avatar, p.youtube_channel_url, p.youtube_verified
        FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id = ?`,
       [req.user!.id]
     );
     res.json({ profile: updated });
+  })
+);
+
+app.post(
+  '/api/profile/connect-youtube',
+  requireAuth,
+  rateLimit('connect-youtube', 15, 60_000),
+  asyncHandler(async (req: AuthRequest, res) => {
+    try {
+      const accessToken = String(req.body?.accessToken || '').trim();
+      if (!accessToken) {
+        return res.status(400).json({ error: 'Google YouTube access token is required.' });
+      }
+      const verified = await verifyGoogleYouTubeToken(accessToken);
+      if (!verified.channel) {
+        return res.status(404).json({
+          error: 'No YouTube channel was found on that Google account. Create a YouTube channel first or sign in with another Google account.',
+        });
+      }
+      await db.execute(
+        `UPDATE user_profiles
+         SET youtube_channel_id = ?,
+             youtube_channel_title = ?,
+             youtube_channel_handle = ?,
+             youtube_channel_avatar = ?,
+             youtube_channel_url = ?,
+             youtube_verified = 1,
+             channel_handle = CASE WHEN COALESCE(channel_handle, '') = '' THEN ? ELSE channel_handle END,
+             updated_at = ${sqlNow()}
+         WHERE user_id = ?`,
+        [
+          verified.channel.id,
+          verified.channel.title,
+          verified.channel.handle,
+          verified.channel.avatar,
+          verified.channel.url,
+          verified.channel.handle || verified.channel.title,
+          req.user!.id,
+        ]
+      );
+      await writeAuditLog(
+        req.user!.id,
+        req.user!.email,
+        'youtube_channel_connected',
+        'user_profile',
+        req.user!.id,
+        { channelId: verified.channel.id, title: verified.channel.title },
+        req.ip || ''
+      );
+      const updatedUser = await loadUserById(req.user!.id);
+      res.json({ ok: true, user: updatedUser, youtubeChannel: verified.channel });
+    } catch (err: any) {
+      const status = typeof err.status === 'number' ? err.status : 400;
+      res.status(status).json({ error: err.message || 'Unable to verify YouTube channel.' });
+    }
+  })
+);
+
+app.post(
+  '/api/profile/disconnect-youtube',
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    await db.execute(
+      `UPDATE user_profiles
+       SET youtube_channel_id = '',
+           youtube_channel_title = '',
+           youtube_channel_handle = '',
+           youtube_channel_avatar = '',
+           youtube_channel_url = '',
+           youtube_verified = 0,
+           updated_at = ${sqlNow()}
+       WHERE user_id = ?`,
+      [req.user!.id]
+    );
+    await writeAuditLog(req.user!.id, req.user!.email, 'youtube_channel_disconnected', 'user_profile', req.user!.id, {}, req.ip || '');
+    const updatedUser = await loadUserById(req.user!.id);
+    res.json({ ok: true, user: updatedUser });
   })
 );
 
@@ -854,7 +1061,9 @@ app.get(
       ),
       db.queryAll<Record<string, any>>(
         `SELECT v.*,
-                b.view_count AS baseline_views, b.captured_at AS baseline_at
+                b.view_count AS baseline_views, b.captured_at AS baseline_at,
+                (SELECT COUNT(*) FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled') AS campaign_count,
+                (SELECT status FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled' ORDER BY c.id DESC LIMIT 1) AS active_campaign_status
          FROM videos v
          LEFT JOIN video_snapshots b ON b.video_id = v.id AND b.is_baseline = 1
          WHERE v.user_id = ?
@@ -876,6 +1085,13 @@ app.get(
 
     const videoCount = Number(videoStatsRow?.video_count || 0);
     const reportCount = Number(campaignReportRow?.c || 0);
+    const unpromotedRow = await db.queryOne<{ c: number | string }>(
+      `SELECT COUNT(*) AS c
+       FROM videos v
+       WHERE v.user_id = ?
+         AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled')`,
+      [uid]
+    );
 
     res.json({
       stats: {
@@ -884,6 +1100,7 @@ app.get(
         completedCampaigns: Number(campaignCounts?.completed || 0),
         totalSpending: Number(spendingRow?.total_spent || 0),
         totalVideos: videoCount,
+        unpromotedLinks: Number(unpromotedRow?.c || 0),
         totalTrackedViews: Number(videoStatsRow?.total_views || 0),
         availableReports: videoCount + reportCount,
         unreadNotifications: Number(unreadRow?.c || 0),
@@ -994,12 +1211,55 @@ app.post(
            WHERE id = ?`,
           [resolvedChannelUrl || '', resolvedChannelUrl || '', customTitle, customTitle, Number(existing.id)]
         );
-        const refreshed = await db.queryOne<Record<string, any>>(`SELECT * FROM videos WHERE id = ?`, [
-          Number(existing.id),
-        ]);
+        const existingId = Number(existing.id);
+        const hasCampaign = await db.queryOne<{ id: number }>(
+          `SELECT id FROM campaigns WHERE video_id = ? AND status != 'cancelled' LIMIT 1`,
+          [existingId]
+        );
+        let promotionQueued = Boolean(hasCampaign);
+        if (req.user!.isVip && !hasCampaign) {
+          const vipPkg = await db.queryOne<Record<string, any>>(
+            `SELECT * FROM packages WHERE code = 'vip_membership' AND is_active = 1 LIMIT 1`
+          );
+          if (vipPkg) {
+            const cmpRef = `CMP-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+            await db.transaction(async (tx) => {
+              const cid = await tx.insert(
+                `INSERT INTO campaigns (
+                   user_id, video_id, package_id, campaign_ref, title, duration_days,
+                   amount_paid, currency, payment_status, status, target_regions, deliverables_json
+                 ) VALUES (?, ?, ?, ?, ?, ?, 0, 'USD', 'paid', 'under_review', 'Global', ?)`,
+                [
+                  req.user!.id,
+                  existingId,
+                  Number(vipPkg.id),
+                  cmpRef,
+                  `${vipPkg.name}: ${String(customTitle || existing.title || 'YouTube Link').slice(0, 60)}`,
+                  Number(vipPkg.duration_days || 30),
+                  vipPkg.deliverables_json || '[]',
+                ]
+              );
+              await tx.execute(
+                `INSERT INTO campaign_activities (campaign_id, actor_type, actor_id, activity_type, summary, details)
+                 VALUES (?, 'system', ?, 'membership_activated', 'Queued automatically with Creator VIP Membership', 'Included with active Creator VIP Club membership.')`,
+                [cid, req.user!.id]
+              );
+            });
+            promotionQueued = true;
+          }
+        }
+        const refreshed = await db.queryOne<Record<string, any>>(
+          `SELECT v.*,
+                  (SELECT COUNT(*) FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled') AS campaign_count,
+                  (SELECT status FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled' ORDER BY c.id DESC LIMIT 1) AS active_campaign_status
+           FROM videos v WHERE v.id = ?`,
+          [existingId]
+        );
         return res.status(200).json({
           video: normalizeVideoRow(refreshed),
           alreadySaved: true,
+          membershipRequired: !req.user!.isVip,
+          promotionQueued,
         });
       }
 
@@ -1016,6 +1276,15 @@ app.post(
             channelNameGuess: resolvedChannelName || 'YouTube Channel',
             customTitle: customTitle || undefined,
           });
+
+      const isVipUser = Boolean(req.user!.isVip);
+      const vipPkg = isVipUser
+        ? await db.queryOne<Record<string, any>>(
+            `SELECT * FROM packages WHERE code = 'vip_membership' AND is_active = 1 LIMIT 1`
+          )
+        : null;
+
+      let promotionQueued = false;
 
       const insertedId = await db.transaction(async (tx) => {
         const newVideoId = await tx.insert(
@@ -1064,21 +1333,66 @@ app.post(
           ]
         );
 
-        await tx.execute(
-          `INSERT INTO notifications (user_id, title, message, category, link_path)
-           VALUES (?, 'Promotion Link Saved', ?, 'video', ?)`,
-          [
-            req.user!.id,
-            `Your YouTube link (${details.channelUrl || details.url}) is saved and ready to promote.`,
-            '/plans',
-          ]
-        );
+        if (isVipUser && vipPkg) {
+          const cmpRef = `CMP-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+          const cid = await tx.insert(
+            `INSERT INTO campaigns (
+               user_id, video_id, package_id, campaign_ref, title, duration_days,
+               amount_paid, currency, payment_status, status, target_regions, deliverables_json
+             ) VALUES (?, ?, ?, ?, ?, ?, 0, 'USD', 'paid', 'under_review', 'Global', ?)`,
+            [
+              req.user!.id,
+              newVideoId,
+              Number(vipPkg.id),
+              cmpRef,
+              `${vipPkg.name}: ${String(details.title).slice(0, 60)}`,
+              Number(vipPkg.duration_days || 30),
+              vipPkg.deliverables_json || '[]',
+            ]
+          );
+          await tx.execute(
+            `INSERT INTO campaign_activities (campaign_id, actor_type, actor_id, activity_type, summary, details)
+             VALUES (?, 'system', ?, 'membership_activated', 'Queued automatically with Creator VIP Membership', 'Included with active Creator VIP Club membership.')`,
+            [cid, req.user!.id]
+          );
+          await tx.execute(
+            `INSERT INTO notifications (user_id, title, message, category, link_path)
+             VALUES (?, 'Link Submitted & Queued for Promotion', ?, 'video', ?)`,
+            [
+              req.user!.id,
+              `Your YouTube link (${details.channelUrl || details.url}) has been saved and queued under your active Creator VIP Membership.`,
+              '/campaigns',
+            ]
+          );
+          promotionQueued = true;
+        } else {
+          await tx.execute(
+            `INSERT INTO notifications (user_id, title, message, category, link_path)
+             VALUES (?, 'Link Received — Membership Required', ?, 'video', ?)`,
+            [
+              req.user!.id,
+              `Your YouTube link (${details.channelUrl || details.url}) is saved! Join Creator VIP Membership to start promoting your content on our platform.`,
+              '/plans',
+            ]
+          );
+        }
 
         return newVideoId;
       });
 
-      const saved = await db.queryOne<Record<string, any>>(`SELECT * FROM videos WHERE id = ?`, [insertedId]);
-      res.status(201).json({ video: normalizeVideoRow(saved), apiNotice: details.apiNotice });
+      const saved = await db.queryOne<Record<string, any>>(
+        `SELECT v.*,
+                (SELECT COUNT(*) FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled') AS campaign_count,
+                (SELECT status FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled' ORDER BY c.id DESC LIMIT 1) AS active_campaign_status
+         FROM videos v WHERE v.id = ?`,
+        [insertedId]
+      );
+      res.status(201).json({
+        video: normalizeVideoRow(saved),
+        apiNotice: details.apiNotice,
+        membershipRequired: !isVipUser,
+        promotionQueued,
+      });
     } catch (err: any) {
       const status = typeof err.status === 'number' ? err.status : 400;
       res.status(status).json({
@@ -1099,7 +1413,9 @@ app.get(
               b.comment_count AS baseline_comments, b.subscriber_count AS baseline_subscribers,
               b.captured_at AS baseline_captured_at,
               (SELECT COUNT(*) FROM video_snapshots s WHERE s.video_id = v.id) AS snapshot_count,
-              (SELECT COUNT(*) FROM seo_analyses a WHERE a.video_id = v.id) AS seo_count
+              (SELECT COUNT(*) FROM seo_analyses a WHERE a.video_id = v.id) AS seo_count,
+              (SELECT COUNT(*) FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled') AS campaign_count,
+              (SELECT status FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled' ORDER BY c.id DESC LIMIT 1) AS active_campaign_status
        FROM videos v
        LEFT JOIN video_snapshots b ON b.video_id = v.id AND b.is_baseline = 1
        WHERE v.user_id = ?
@@ -1593,7 +1909,8 @@ app.post(
       }
 
       const chosenCurrency: 'USD' | 'NGN' = currency === 'NGN' ? 'NGN' : 'USD';
-      const amount = chosenCurrency === 'NGN' ? Number(pkg.price_ngn) : Number(pkg.price_usd);
+      const isIncludedVipPromo = Boolean(req.user!.isVip) && (pkg.code === 'vip_membership' || String(pkg.code).startsWith('vip_'));
+      const amount = isIncludedVipPromo ? 0 : chosenCurrency === 'NGN' ? Number(pkg.price_ngn) : Number(pkg.price_usd);
       const chosenProvider: PaymentProviderName =
         provider === 'paystack' || provider === 'flutterwave' || provider === 'sandbox'
           ? provider
@@ -1608,7 +1925,7 @@ app.post(
             `INSERT INTO campaigns (
                user_id, video_id, package_id, campaign_ref, title, duration_days,
                amount_paid, currency, payment_status, status, target_regions, deliverables_json
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'awaiting_payment', ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               req.user!.id,
               Number(video.id),
@@ -1618,17 +1935,49 @@ app.post(
               Number(pkg.duration_days),
               amount,
               chosenCurrency,
+              isIncludedVipPromo ? 'paid' : 'pending',
+              isIncludedVipPromo ? 'under_review' : 'awaiting_payment',
               String(targetRegions || 'Global').trim(),
               pkg.deliverables_json,
             ]
           );
           await tx.execute(
             `INSERT INTO campaign_activities (campaign_id, actor_type, actor_id, activity_type, summary, details)
-             VALUES (?, 'customer', ?, 'campaign_created', 'Campaign created awaiting payment verification', ?)`,
-            [cid, req.user!.id, `Selected ${pkg.name} (${chosenCurrency} ${amount}).`]
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              cid,
+              isIncludedVipPromo ? 'system' : 'customer',
+              req.user!.id,
+              isIncludedVipPromo ? 'membership_activated' : 'campaign_created',
+              isIncludedVipPromo
+                ? 'Queued with active Creator VIP Membership'
+                : 'Campaign created awaiting payment verification',
+              isIncludedVipPromo
+                ? 'Included with active Creator VIP Club membership (no extra fee).'
+                : `Selected ${pkg.name} (${chosenCurrency} ${amount}).`,
+            ]
           );
+          if (isIncludedVipPromo) {
+            await tx.execute(
+              `INSERT INTO notifications (user_id, title, message, category, link_path)
+               VALUES (?, 'Promotion Queued via Membership', ?, 'campaign', '/campaigns')`,
+              [
+                req.user!.id,
+                `Your submitted link (${video.title}) is now queued under your active Creator VIP Membership.`,
+              ]
+            );
+          }
           return cid;
         });
+
+        if (isIncludedVipPromo) {
+          return res.status(201).json({
+            kind: 'promotion',
+            campaignId,
+            campaignRef,
+            freeIncluded: true,
+          });
+        }
 
         const appUrl = getAppBaseUrl(req);
         const siteCfg = await getPublicSiteConfig();
@@ -1896,6 +2245,250 @@ app.post(
         [cid, req.user!.id]
       );
     });
+    res.json({ ok: true });
+  })
+);
+
+// ==================== CREATOR DISCOVERY FEED & COMMUNITY COMMENTS ====================
+
+app.get(
+  '/api/discover',
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const filter = String(req.query.filter || 'all').toLowerCase();
+    const search = String(req.query.q || '').trim().toLowerCase();
+
+    const rows = await db.queryAll<Record<string, any>>(
+      `SELECT v.id AS video_id,
+              v.youtube_video_id,
+              v.url,
+              v.title,
+              v.description,
+              v.channel_name,
+              v.channel_url,
+              v.thumbnail_url,
+              v.duration,
+              v.latest_views,
+              c.id AS campaign_id,
+              c.campaign_ref,
+              c.status AS campaign_status,
+              c.created_at AS campaign_created_at,
+              COALESCE(p.full_name, '') AS creator_name,
+              COALESCE(p.youtube_channel_title, '') AS creator_channel_title,
+              COALESCE(p.youtube_channel_handle, '') AS creator_channel_handle,
+              COALESCE(p.youtube_channel_url, '') AS creator_channel_url,
+              COALESCE(p.youtube_channel_avatar, '') AS creator_channel_avatar,
+              COALESCE(p.youtube_verified, 0) AS creator_verified,
+              (SELECT COUNT(*) FROM video_comments vc WHERE vc.video_id = v.id AND vc.status = 'visible') AS comment_count
+       FROM videos v
+       JOIN users u ON u.id = v.user_id AND u.status = 'active'
+       LEFT JOIN user_profiles p ON p.user_id = u.id
+       JOIN campaigns c ON c.id = (
+         SELECT c2.id FROM campaigns c2
+         WHERE c2.video_id = v.id
+           AND c2.payment_status = 'paid'
+           AND c2.status IN ('in_progress', 'approved', 'scheduled', 'under_review', 'completed')
+         ORDER BY
+           CASE c2.status
+             WHEN 'in_progress' THEN 1
+             WHEN 'approved' THEN 2
+             WHEN 'scheduled' THEN 3
+             WHEN 'under_review' THEN 4
+             ELSE 5
+           END ASC,
+           c2.id DESC
+         LIMIT 1
+       )
+       ORDER BY
+         CASE c.status
+           WHEN 'in_progress' THEN 1
+           WHEN 'approved' THEN 2
+           WHEN 'scheduled' THEN 3
+           WHEN 'under_review' THEN 4
+           ELSE 5
+         END ASC,
+         c.created_at DESC,
+         c.id DESC
+       LIMIT 60`
+    );
+
+    const items = rows
+      .map((r) => {
+        const ytId = String(r.youtube_video_id || '');
+        const isChannelOnly = ytId.startsWith('ch:');
+        return {
+          videoId: Number(r.video_id),
+          youtubeVideoId: ytId,
+          isChannelOnly,
+          url: String(r.url || ''),
+          title: String(r.title || 'Untitled Showcase'),
+          description: String(r.description || ''),
+          channelName: String(r.channel_name || r.creator_channel_title || r.creator_name || 'YouTube Creator'),
+          channelUrl: String(r.channel_url || r.creator_channel_url || ''),
+          thumbnailUrl: String(r.thumbnail_url || ''),
+          duration: String(r.duration || ''),
+          latestViews: toNullableNum(r.latest_views),
+          campaignId: Number(r.campaign_id),
+          campaignRef: String(r.campaign_ref || ''),
+          campaignStatus: String(r.campaign_status || 'under_review'),
+          campaignCreatedAt: String(r.campaign_created_at || ''),
+          creatorName: String(r.creator_name || 'Creator'),
+          creatorChannelTitle: String(r.creator_channel_title || ''),
+          creatorChannelHandle: String(r.creator_channel_handle || ''),
+          creatorChannelUrl: String(r.creator_channel_url || ''),
+          creatorChannelAvatar: String(r.creator_channel_avatar || ''),
+          creatorChannelVerified: Boolean(r.creator_verified),
+          commentCount: Number(r.comment_count || 0),
+        };
+      })
+      .filter((item) => {
+        if (filter === 'videos' && item.isChannelOnly) return false;
+        if (filter === 'channels' && !item.isChannelOnly) return false;
+        if (search) {
+          const hay = `${item.title} ${item.channelName} ${item.creatorChannelTitle} ${item.creatorChannelHandle} ${item.creatorName}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+    res.json({ items });
+  })
+);
+
+app.get(
+  '/api/discover/:videoId/comments',
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const vid = Number(req.params.videoId);
+    if (!Number.isFinite(vid) || vid <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+    const comments = await db.queryAll<Record<string, any>>(
+      `SELECT id, video_id, user_id, author_name, author_channel_title, author_channel_handle,
+              author_channel_url, author_avatar, author_verified, body, created_at
+       FROM video_comments
+       WHERE video_id = ? AND status = 'visible'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 100`,
+      [vid]
+    );
+    res.json({
+      comments: comments.map((c) => ({
+        ...c,
+        id: Number(c.id),
+        video_id: Number(c.video_id),
+        user_id: Number(c.user_id),
+        author_verified: Number(c.author_verified || 0),
+      })),
+    });
+  })
+);
+
+app.post(
+  '/api/discover/:videoId/comments',
+  requireAuth,
+  rateLimit('discover-comment', 25, 60_000),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const vid = Number(req.params.videoId);
+    const bodyText = String(req.body?.body || '').trim();
+    if (!Number.isFinite(vid) || vid <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+    if (bodyText.length < 2) {
+      return res.status(400).json({ error: 'Please write at least 2 characters for your comment.' });
+    }
+    if (bodyText.length > 500) {
+      return res.status(400).json({ error: 'Comments must be 500 characters or fewer.' });
+    }
+
+    const video = await db.queryOne<{ id: number; user_id: number; title: string }>(
+      `SELECT v.id, v.user_id, v.title
+       FROM videos v
+       JOIN campaigns c ON c.video_id = v.id
+       WHERE v.id = ?
+         AND c.payment_status = 'paid'
+         AND c.status IN ('in_progress', 'approved', 'scheduled', 'under_review', 'completed')
+       LIMIT 1`,
+      [vid]
+    );
+    if (!video) {
+      return res.status(404).json({ error: 'This promoted item is unavailable for comments.' });
+    }
+
+    const profile = await db.queryOne<Record<string, any>>(
+      `SELECT full_name, youtube_channel_title, youtube_channel_handle, youtube_channel_url,
+              youtube_channel_avatar, youtube_verified
+       FROM user_profiles WHERE user_id = ?`,
+      [req.user!.id]
+    );
+
+    const authorName = String(profile?.full_name || req.user!.fullName || req.user!.email.split('@')[0]).trim().slice(0, 80);
+    const channelTitle = String(profile?.youtube_channel_title || '').trim().slice(0, 120);
+    const channelHandle = String(profile?.youtube_channel_handle || '').trim().slice(0, 80);
+    const channelUrl = String(profile?.youtube_channel_url || '').trim().slice(0, 240);
+    const authorAvatar = String(profile?.youtube_channel_avatar || '').trim().slice(0, 400);
+    const authorVerified = profile?.youtube_verified ? 1 : 0;
+
+    const commentId = await db.insert(
+      `INSERT INTO video_comments (
+         video_id, user_id, author_name, author_channel_title, author_channel_handle,
+         author_channel_url, author_avatar, author_verified, body, status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'visible')`,
+      [vid, req.user!.id, authorName, channelTitle, channelHandle, channelUrl, authorAvatar, authorVerified, bodyText]
+    );
+
+    if (Number(video.user_id) !== req.user!.id) {
+      const displayActor = channelTitle || authorName;
+      await db.execute(
+        `INSERT INTO notifications (user_id, title, message, category, link_path)
+         VALUES (?, 'New Community Comment', ?, 'video', '/discover')`,
+        [
+          Number(video.user_id),
+          `${displayActor} commented on "${String(video.title).slice(0, 60)}" in the Discovery Feed.`,
+        ]
+      );
+    }
+
+    const created = await db.queryOne<Record<string, any>>(
+      `SELECT id, video_id, user_id, author_name, author_channel_title, author_channel_handle,
+              author_channel_url, author_avatar, author_verified, body, created_at
+       FROM video_comments WHERE id = ?`,
+      [commentId]
+    );
+
+    res.status(201).json({
+      comment: created
+        ? {
+            ...created,
+            id: Number(created.id),
+            video_id: Number(created.video_id),
+            user_id: Number(created.user_id),
+            author_verified: Number(created.author_verified || 0),
+          }
+        : null,
+    });
+  })
+);
+
+app.delete(
+  '/api/discover/comments/:commentId',
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const cid = Number(req.params.commentId);
+    if (!Number.isInteger(cid) || cid <= 0) {
+      return res.status(400).json({ error: 'Invalid comment ID.' });
+    }
+    const existing = await db.queryOne<{ id: number; user_id: number }>(
+      `SELECT id, user_id FROM video_comments WHERE id = ?`,
+      [cid]
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Comment not found.' });
+    }
+    if (Number(existing.user_id) !== req.user!.id && !req.user!.isAdmin) {
+      return res.status(403).json({ error: 'You can only delete your own comments.' });
+    }
+    await db.execute(`DELETE FROM video_comments WHERE id = ?`, [cid]);
     res.json({ ok: true });
   })
 );

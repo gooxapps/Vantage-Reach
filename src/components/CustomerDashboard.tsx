@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Compass,
   Crown,
   FileText,
   Link2,
@@ -29,6 +30,7 @@ interface DashboardResponse {
     completedCampaigns: number;
     totalSpending: number;
     totalVideos: number;
+    unpromotedLinks?: number;
     totalTrackedViews: number;
     availableReports?: number;
     unreadNotifications: number;
@@ -237,7 +239,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
         </div>
       </section>
 
-      {/* Prominent Blue Drop Video & Channel Link CTA */}
+      {/* Prominent Blue Drop Channel or Video Link CTA */}
       <button
         type="button"
         onClick={() => onNavigate('submit')}
@@ -250,6 +252,41 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
         </span>
         <ChevronRight className="w-5 h-5 justify-self-end text-white/90 shrink-0" />
       </button>
+
+      {/* Membership Required Signal Banner when user has submitted links but hasn't joined membership */}
+      {!user.isVip && totalVideosCount > 0 && (
+        <section
+          role="status"
+          aria-label="Membership Required Notice"
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-[0_2px_10px_rgba(245,158,11,0.08)]"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Crown className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-amber-800 uppercase tracking-wide">
+                Membership Required
+              </p>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 mt-0.5">
+                Join Creator VIP Membership Before Promotion Starts
+              </h2>
+              <p className="text-xs sm:text-[13px] text-slate-700 mt-1 leading-relaxed">
+                You have {totalVideosCount} submitted {totalVideosCount === 1 ? 'link' : 'links'} waiting. Activate your membership so our team can promote your content on our platform.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('plans', recentVideos[0]?.id)}
+            className="min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-sm"
+          >
+            <Crown className="w-4 h-4" />
+            <span>Join Membership</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </section>
+      )}
 
       {/* Four Statistic Cards */}
       <section aria-label="Account Statistics" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -296,9 +333,11 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
 
         {recentCampaigns.length === 0 ? (
           <div className="rounded-xl bg-slate-50 border border-slate-100 p-5 text-center">
-            <p className="text-sm font-semibold text-slate-800">No promotion campaigns yet</p>
+            <p className="text-sm font-semibold text-slate-800">No active promotions yet</p>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Drop your YouTube channel link or video link, then pay $1 to promote it on our platform.
+              {totalVideosCount > 0 && !user.isVip
+                ? 'Your link is saved! Join Creator VIP Membership to start promoting your channel or video on our platform.'
+                : 'Drop your YouTube channel link or video link anytime, then join Creator VIP Membership to start your promotion.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -310,10 +349,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('plans')}
+                onClick={() => onNavigate('plans', recentVideos[0]?.id)}
                 className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
               >
-                Promote ($1 VIP)
+                {user.isVip ? 'Start Promotion' : 'Join Membership'}
               </button>
             </div>
           </div>
@@ -362,29 +401,43 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
       {/* Promote Shortcuts & Recently Dropped Videos */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section className="lg:col-span-5 rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] p-4 sm:p-5">
-          <h2 className="text-sm font-bold text-slate-900 mb-3">Promote on Our Platform</h2>
-          <div className="grid grid-cols-2 gap-3">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">Promote &amp; Discover</h2>
+          <div className="grid grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => onNavigate('submit')}
-              className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-200 p-3.5 text-left transition-colors flex flex-col justify-between"
+              className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-200 p-3 text-left transition-colors flex flex-col justify-between"
             >
               <Rocket className="w-5 h-5 text-[#2563EB]" />
               <div>
                 <p className="text-xs sm:text-sm font-bold text-slate-900">Drop Link</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Channel or video link</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Channel or video</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('discover')}
+              className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-200 p-3 text-left transition-colors flex flex-col justify-between"
+            >
+              <Compass className="w-5 h-5 text-[#2563EB]" />
+              <div>
+                <p className="text-xs sm:text-sm font-bold text-slate-900">Discover</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Watch &amp; comment</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => onNavigate('plans')}
-              className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-200 p-3.5 text-left transition-colors flex flex-col justify-between"
+              className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/70 hover:border-blue-200 p-3 text-left transition-colors flex flex-col justify-between"
             >
               <Crown className="w-5 h-5 text-[#2563EB]" />
               <div>
-                <p className="text-xs sm:text-sm font-bold text-slate-900">Promote ($1)</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">VIP membership fee</p>
+                <p className="text-xs sm:text-sm font-bold text-slate-900">VIP Club</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {user.isVip ? 'Active' : 'Join now'}
+                </p>
               </div>
             </button>
           </div>
@@ -395,10 +448,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
             <h2 className="text-sm font-bold text-slate-900">Recently Submitted Links</h2>
             <button
               type="button"
-              onClick={() => onNavigate('plans')}
+              onClick={() => onNavigate(user.isVip ? 'campaigns' : 'plans')}
               className="text-xs font-semibold text-[#2563EB] hover:underline whitespace-nowrap"
             >
-              Promote
+              {user.isVip ? 'My Campaigns' : 'Join Membership'}
             </button>
           </div>
 
@@ -407,7 +460,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-800">No links dropped yet</p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Paste your channel link or video link to start your $1 promotion.
+                  Paste your channel link or video link anytime to get started.
                 </p>
               </div>
               <button
@@ -420,25 +473,45 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({ user, onNa
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {recentVideos.slice(0, 3).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => onNavigate('plans', v.id)}
-                  className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center gap-3 text-left hover:bg-slate-50/80 rounded-xl px-1.5 -mx-1.5 transition-colors"
-                >
-                  <div className="w-16 h-10 rounded-lg overflow-hidden shrink-0 bg-slate-100">
-                    <ThumbnailImage src={v.thumbnail_url} alt={v.title} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">{v.title}</p>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {v.channel_url || v.channel_name || formatCompact(v.latest_views)}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                </button>
-              ))}
+              {recentVideos.slice(0, 3).map((v) => {
+                const hasPromo = Number(v.campaign_count || 0) > 0;
+                const badgeText = !user.isVip
+                  ? 'Membership Required'
+                  : hasPromo
+                    ? 'Queued'
+                    : 'Ready';
+                const badgeStyle = !user.isVip
+                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                  : hasPromo
+                    ? 'bg-blue-50 text-[#2563EB] border border-blue-200'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => onNavigate(hasPromo ? 'campaigns' : 'plans', v.id)}
+                    className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center gap-3 text-left hover:bg-slate-50/80 rounded-xl px-1.5 -mx-1.5 transition-colors"
+                  >
+                    <div className="w-16 h-10 rounded-lg overflow-hidden shrink-0 bg-slate-100">
+                      <ThumbnailImage src={v.thumbnail_url} alt={v.title} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">{v.title}</p>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${badgeStyle}`}
+                        >
+                          {badgeText}
+                        </span>
+                        <span className="text-[11px] text-slate-500 truncate">
+                          {v.channel_url || v.channel_name || formatCompact(v.latest_views)}
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

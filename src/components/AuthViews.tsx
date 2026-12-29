@@ -3,8 +3,10 @@ import { ArrowRight, CheckCircle2, Eye, EyeOff, Lock, Mail, User as UserIcon, Gl
 import { api, setAuthToken } from '../lib/api';
 import { useSiteConfig } from '../lib/siteConfig';
 import { trackAuthEvent, trackScreenView } from '../lib/visitorTracker';
+import { signInWithGoogleYouTube } from '../lib/youtubeAuth';
 import type { UserSession } from '../types';
 import { VantageLogo, WelcomeHeroIllustration } from './BrandMark';
+import { GoogleYouTubeButton } from './GoogleYouTubeButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthScreen = 'welcome' | 'login' | 'register' | 'forgot';
@@ -28,6 +30,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
   const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
 
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -38,6 +41,24 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
   const clearFeedback = () => {
     setError('');
     setNotice('');
+  };
+
+  const handleGoogleYouTubeAuth = async () => {
+    clearFeedback();
+    setGoogleLoading(true);
+    try {
+      const { accessToken } = await signInWithGoogleYouTube();
+      const res = await api.post<{ user: UserSession; sessionToken?: string }>('/api/auth/google-youtube', {
+        accessToken,
+      });
+      if (res.sessionToken) setAuthToken(res.sessionToken);
+      trackAuthEvent(screen === 'register' ? 'auth_register' : 'auth_login', '/dashboard');
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      setError(err?.message || 'Google / YouTube sign-in failed.');
+    } finally {
+      setGoogleLoading(false);
+    }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -177,17 +198,18 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
                 <span>Get Started</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearFeedback();
-                  setScreen('login');
-                }}
-                className="min-h-[48px] px-7 py-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50 transition-colors"
-              >
-                I already have an account
-              </button>
+              <GoogleYouTubeButton
+                label="Sign in with Google & YouTube"
+                loadingLabel="Connecting Google..."
+                loading={googleLoading}
+                onClick={handleGoogleYouTubeAuth}
+              />
             </div>
+            {error && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700 max-w-md mx-auto lg:mx-0">
+                {error}
+              </div>
+            )}
             <div className="pt-3 flex flex-wrap justify-center lg:justify-start gap-x-5 gap-y-2 text-xs text-slate-500">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> Channel or Video Link
@@ -312,11 +334,26 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || googleLoading}
               className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-60 transition-colors"
             >
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="px-3 text-[11px] font-medium text-slate-400">or</span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+
+            <GoogleYouTubeButton
+              label="Continue with Google & YouTube"
+              loadingLabel="Signing in with Google..."
+              loading={googleLoading}
+              disabled={loading}
+              fullWidth
+              onClick={handleGoogleYouTubeAuth}
+            />
 
             <div className="flex items-center justify-between pt-1 text-xs">
               <button
@@ -461,11 +498,26 @@ export const AuthViews: React.FC<AuthViewsProps> = ({ onAuthenticated }) => {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || googleLoading}
               className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-60 transition-colors"
             >
               {loading ? 'Creating Account...' : 'Create Account'}
             </button>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="px-3 text-[11px] font-medium text-slate-400">or</span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+
+            <GoogleYouTubeButton
+              label="Sign up with Google & YouTube"
+              loadingLabel="Connecting YouTube..."
+              loading={googleLoading}
+              disabled={loading}
+              fullWidth
+              onClick={handleGoogleYouTubeAuth}
+            />
 
             <div className="text-center pt-1">
               <button

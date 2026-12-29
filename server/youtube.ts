@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { db } from './db.ts';
 
 export interface YouTubeVideoDetails {
@@ -587,4 +589,170 @@ export async function searchYouTubeCompetitors(
   });
 
   return { items, regionCode };
+}
+
+export interface VerifiedGoogleYouTubeIdentity {
+  email: string;
+  fullName: string;
+  googleAvatar: string;
+  channel: {
+    id: string;
+    title: string;
+    handle: string;
+    avatar: string;
+    url: string;
+    verified: boolean;
+  } | null;
+}
+
+function safeHttpsUrl(raw: string | undefined | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function getProvisionedGoogleProjectConfig(): { oAuthClientId: string; projectNumberPrefix: string } {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        oAuthClientId?: string;
+        messagingSenderId?: string;
+      };
+      return {
+        oAuthClientId: String(raw.oAuthClientId || '').trim(),
+        projectNumberPrefix: raw.messagingSenderId ? `${String(raw.messagingSenderId).trim()}-` : '',
+      };
+    }
+  } catch {
+    // Ignore config read issues
+  }
+  return { oAuthClientId: '', projectNumberPrefix: '' };
+}
+
+export async function verifyGoogleYouTubeToken(accessToken: string): Promise<VerifiedGoogleYouTubeIdentity> {
+  const token = String(accessToken || '').trim();
+  if (!token || token.length < 20 || token.length > 4096 || /\s/.test(token)) {
+    throw createYouTubeError('Invalid Google sign-in token.', 'INVALID_GOOGLE_TOKEN', 401);
+  }
+
+  const tokenInfoRes = await fetch(
+    `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`,
+    { signal: AbortSignal.timeout(6000) }
+  );
+  if (!tokenInfoRes.ok) {
+    throw createYouTubeError('Google session expired or invalid. Please sign in again.', 'INVALID_GOOGLE_TOKEN', 401);
+  }
+
+  const tokenInfo = (await tokenInfoRes.json()) as {
+    aud?: string;
+    azp?: string;
+    email?: string;
+    email_verified?: string | boolean;
+    exp?: string;
+    scope?: string;
+  };
+
+  const { oAuthClientId, projectNumberPrefix } = getProvisionedGoogleProjectConfig();
+  const aud = String(tokenInfo.aud || '');
+  const azp = String(tokenInfo.azp || '');
+  if (oAuthClientId) {
+    const matchesClient =
+      aud === oAuthClientId ||
+      azp === oAuthClientId ||
+      (projectNumberPrefix && (aud.startsWith(projectNumberPrefix) || azp.startsWith(projectNumberPrefix)));
+    if (!matchesClient) {
+      throw createYouTubeError('Google token does not match this application.', 'TOKEN_AUDIENCE_MISMATCH', 401);
+    }
+  }
+
+  const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!userInfoRes.ok) {
+    throw createYouTubeError('Unable to verify your Google account profile.', 'USERINFO_FAILED', 401);
+  }
+  const userInfo = (await userInfoRes.json()) as {
+    email?: string;
+    email_verified?: boolean | string;
+    name?: string;
+    picture?: string;
+  };
+
+  const email = String(userInfo.email || tokenInfo.email || '')
+    .trim()
+    .toLowerCase();
+  const emailVerified =
+    userInfo.email_verified === true ||
+    userInfo.email_verified === 'true' ||
+    tokenInfo.email_verified === true ||
+    tokenInfo.email_verified === 'true';
+
+  if (!email || !emailVerified) {
+    throw createYouTubeError('Please use a verified Google email address.', 'EMAIL_NOT_VERIFIED', 401);
+  }
+
+  let channel: VerifiedGoogleYouTubeIdentity['channel'] = null;
+  try {
+    const ytRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (ytRes.ok) {
+      const ytJson = (await ytRes.json()) as {
+        items?: Array<{
+          id?: string;
+          snippet?: {
+            title?: string;
+            customUrl?: string;
+            thumbnails?: {
+              high?: { url?: string };
+              medium?: { url?: string };
+              default?: { url?: string };
+            };
+          };
+        }>;
+      };
+      const ch = ytJson.items?.[0];
+      if (ch?.id && ch.snippet) {
+        const rawHandle = String(ch.snippet.customUrl || '').trim();
+        const normalizedHandle = rawHandle
+          ? rawHandle.startsWith('@')
+            ? rawHandle
+            : `@${rawHandle}`
+          : '';
+        const avatarUrl =
+          safeHttpsUrl(ch.snippet.thumbnails?.medium?.url) ||
+          safeHttpsUrl(ch.snippet.thumbnails?.default?.url) ||
+          safeHttpsUrl(ch.snippet.thumbnails?.high?.url) ||
+          safeHttpsUrl(userInfo.picture);
+        const channelUrl = normalizedHandle
+          ? `https://www.youtube.com/${normalizedHandle}`
+          : `https://www.youtube.com/channel/${encodeURIComponent(ch.id)}`;
+        channel = {
+          id: String(ch.id),
+          title: String(ch.snippet.title || 'YouTube Channel').trim().slice(0, 120),
+          handle: normalizedHandle.slice(0, 80),
+          avatar: avatarUrl,
+          url: channelUrl,
+          verified: true,
+        };
+      }
+    }
+  } catch {
+    // Allow sign-in to proceed even if channel lookup fails or account has no channel yet
+  }
+
+  return {
+    email,
+    fullName: String(userInfo.name || channel?.title || email.split('@')[0]).trim().slice(0, 120),
+    googleAvatar: safeHttpsUrl(userInfo.picture),
+    channel,
+  };
 }

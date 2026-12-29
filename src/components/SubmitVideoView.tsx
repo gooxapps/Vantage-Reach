@@ -2,11 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BellRing,
   CheckCircle2,
   ClipboardPaste,
   Crown,
   ExternalLink,
   Link2,
+  PlusCircle,
   Rocket,
   ShieldCheck,
   Tv,
@@ -18,13 +20,23 @@ import type { VideoRecord } from '../types';
 import { ThumbnailImage } from './BrandMark';
 
 interface SubmitVideoViewProps {
-  onSubmitted: (video: VideoRecord) => void;
+  isVip?: boolean;
+  onSubmitted: (
+    video: VideoRecord,
+    meta?: { membershipRequired: boolean; promotionQueued: boolean }
+  ) => void;
+  onNavigate: (tab: string, videoId?: number) => void;
 }
 
 interface ValidationErrorState {
   title: string;
   message: string;
-  existingVideo?: VideoRecord;
+}
+
+interface SubmittedResultState {
+  video: VideoRecord;
+  membershipRequired: boolean;
+  promotionQueued: boolean;
 }
 
 type DetectedLink =
@@ -121,12 +133,17 @@ function detectClientYouTubeLink(rawInput: string): DetectedLink | null {
   };
 }
 
-export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted }) => {
+export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({
+  isVip = false,
+  onSubmitted,
+  onNavigate,
+}) => {
   const [link, setLink] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [pasteHint, setPasteHint] = useState('');
   const [errorState, setErrorState] = useState<ValidationErrorState | null>(null);
+  const [submittedResult, setSubmittedResult] = useState<SubmittedResultState | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
 
   const detected = useMemo(() => detectClientYouTubeLink(link), [link]);
@@ -168,14 +185,38 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
 
     setSubmitting(true);
     try {
-      const res = await api.post<{ video: VideoRecord }>('/api/videos', {
+      const res = await api.post<{
+        video: VideoRecord;
+        membershipRequired?: boolean;
+        promotionQueued?: boolean;
+      }>('/api/videos', {
         link: link.trim(),
         title: customTitle.trim() || undefined,
       });
-      onSubmitted(res.video);
+
+      const membershipRequired =
+        typeof res.membershipRequired === 'boolean' ? res.membershipRequired : !isVip;
+      const promotionQueued = Boolean(res.promotionQueued);
+
+      window.dispatchEvent(new CustomEvent('vantage:app-sync'));
+      onSubmitted(res.video, { membershipRequired, promotionQueued });
+      setSubmittedResult({
+        video: res.video,
+        membershipRequired,
+        promotionQueued,
+      });
+      setLink('');
+      setCustomTitle('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.data?.existingVideo) {
-        onSubmitted(err.data.existingVideo as VideoRecord);
+        const existingVid = err.data.existingVideo as VideoRecord;
+        window.dispatchEvent(new CustomEvent('vantage:app-sync'));
+        onSubmitted(existingVid, { membershipRequired: !isVip, promotionQueued: false });
+        setSubmittedResult({
+          video: existingVid,
+          membershipRequired: !isVip,
+          promotionQueued: false,
+        });
       } else {
         setErrorState({
           title: 'Could Not Save Link',
@@ -193,17 +234,17 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
     {
       num: '1',
       icon: Link2,
-      text: 'Drop your YouTube channel link or video link.',
+      text: 'Drop your YouTube channel link or video link freely.',
     },
     {
       num: '2',
-      icon: Crown,
-      text: 'Pay the $1 membership fee on the promotion page.',
+      icon: BellRing,
+      text: 'Your link is saved right away and added to your account.',
     },
     {
       num: '3',
       icon: Rocket,
-      text: 'We promote your channel or video on our platform.',
+      text: 'Active Creator VIP Members get promoted across our platform.',
     },
   ];
 
@@ -214,9 +255,105 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
           Drop Your Channel or Video Link
         </h1>
         <p className="text-[15px] text-slate-600 mt-1 leading-snug max-w-2xl">
-          Paste either your YouTube channel link or a video link below, then go straight to the $1 promotion page.
+          Paste either your YouTube channel link or a video link below and submit it right away.
         </p>
       </section>
+
+      {submittedResult && (
+        <section
+          role="status"
+          aria-label="Submission Status"
+          className="rounded-2xl border border-emerald-200 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.05)] p-5 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-bold text-slate-900">
+                {submittedResult.promotionQueued
+                  ? 'Link Submitted & Queued for Promotion!'
+                  : 'Link Submitted Successfully!'}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5 truncate">
+                {submittedResult.video.title}
+              </p>
+            </div>
+          </div>
+
+          {submittedResult.membershipRequired ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Crown className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-amber-950">
+                    Next Step: Join Creator VIP Membership Before Promotion Starts
+                  </p>
+                  <p className="text-xs text-amber-900/90 mt-1 leading-relaxed">
+                    Your link has been saved and a notification was sent to your inbox. Please join Creator VIP Membership so our team can activate your promotion on our platform.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('plans', submittedResult.video.id)}
+                  className="min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-sm"
+                >
+                  <Crown className="w-4 h-4" />
+                  <span>Join Membership</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('dashboard')}
+                  className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-white text-slate-800 text-xs font-semibold hover:bg-amber-100/40"
+                >
+                  Go to Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedResult(null);
+                    linkInputRef.current?.focus();
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1.5"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Drop Another Link</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-700 leading-relaxed">
+                <strong className="text-slate-900 block">Creator VIP Membership Active</strong>
+                Your link is already queued for promotion under your membership — no extra fee needed.
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('campaigns')}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <span>View My Campaigns</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedResult(null);
+                    linkInputRef.current?.focus();
+                  }}
+                  className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold"
+                >
+                  Drop Another
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <section
         aria-label="Submit Channel or Video Link"
@@ -274,7 +411,7 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              Channel link alone is fine — a video link is completely optional. Supports @handle, youtube.com/channel/..., or any YouTube video link.
+              Channel link alone is completely fine — a video link is optional. Supports @handle, youtube.com/channel/..., or any YouTube video link.
             </p>
           </div>
 
@@ -368,7 +505,7 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
             disabled={submitting}
             className="w-full min-h-[52px] px-6 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] disabled:opacity-60 text-white text-sm sm:text-[15px] font-semibold shadow-md shadow-blue-600/20 inline-flex items-center justify-center gap-2 transition-all"
           >
-            <span>{submitting ? 'Saving Link...' : 'Drop Link & Continue to Promote ($1)'}</span>
+            <span>{submitting ? 'Submitting Link...' : 'Submit Link'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -378,7 +515,7 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
         aria-label="How It Works"
         className="rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] p-4 sm:p-5"
       >
-        <h2 className="text-sm font-bold text-slate-900 mb-3.5">How Promotion Works</h2>
+        <h2 className="text-sm font-bold text-slate-900 mb-3.5">How It Works</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {steps.map((step) => {
             const StepIcon = step.icon;
@@ -412,7 +549,7 @@ export const SubmitVideoView: React.FC<SubmitVideoViewProps> = ({ onSubmitted })
         <div className="min-w-0">
           <p className="text-xs font-bold text-slate-900">Direct Platform Promotion</p>
           <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-            Your content stays on your YouTube channel. Drop your channel link or a video link, pay the $1 membership fee on the next page, and we promote it directly on our platform.
+            Your content stays on your YouTube channel. Drop your channel link or video link anytime — our team promotes active Creator VIP Members directly on our platform.
           </p>
         </div>
       </section>

@@ -1,3 +1,12 @@
+export interface YouTubeChannelIdentity {
+  id: string;
+  title: string;
+  handle: string;
+  avatar: string;
+  url: string;
+  verified: boolean;
+}
+
 export interface UserSession {
   id: number;
   email: string;
@@ -7,6 +16,46 @@ export interface UserSession {
   permissions: string[];
   isVip?: boolean;
   vipExpiresAt?: string | null;
+  youtubeChannel?: YouTubeChannelIdentity | null;
+}
+
+export interface DiscoverItem {
+  videoId: number;
+  youtubeVideoId: string;
+  isChannelOnly: boolean;
+  url: string;
+  title: string;
+  description: string;
+  channelName: string;
+  channelUrl: string;
+  thumbnailUrl: string;
+  duration: string;
+  latestViews: number | null;
+  campaignId: number;
+  campaignRef: string;
+  campaignStatus: string;
+  campaignCreatedAt: string;
+  creatorName: string;
+  creatorChannelTitle: string;
+  creatorChannelHandle: string;
+  creatorChannelUrl: string;
+  creatorChannelAvatar: string;
+  creatorChannelVerified: boolean;
+  commentCount: number;
+}
+
+export interface DiscoverComment {
+  id: number;
+  video_id: number;
+  user_id: number;
+  author_name: string;
+  author_channel_title: string;
+  author_channel_handle: string;
+  author_channel_url: string;
+  author_avatar: string;
+  author_verified: number;
+  body: string;
+  created_at: string;
 }
 
 export interface VideoRecord {
@@ -37,6 +86,8 @@ export interface VideoRecord {
   baseline_captured_at?: string;
   snapshot_count?: number;
   seo_count?: number;
+  campaign_count?: number;
+  active_campaign_status?: string | null;
 }
 
 export interface VideoSnapshot {

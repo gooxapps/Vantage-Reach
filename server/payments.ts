@@ -343,8 +343,14 @@ export async function verifyPaymentOnServer(
           ]
         );
 
-        const cmpPkg = await tx.queryOne<{ code: string; name: string; duration_days: number }>(
-          `SELECT p.code, p.name, c.duration_days
+        const cmpPkg = await tx.queryOne<{
+          id: number;
+          code: string;
+          name: string;
+          duration_days: number;
+          deliverables_json: string;
+        }>(
+          `SELECT p.id, p.code, p.name, c.duration_days, p.deliverables_json
            FROM campaigns c
            LEFT JOIN packages p ON p.id = c.package_id
            WHERE c.id = ?`,
@@ -360,13 +366,49 @@ export async function verifyPaymentOnServer(
              WHERE user_id = ?`,
             [vipExpiresAt, payment.user_id]
           );
+
+          // Automatically activate promotions for any other submitted links awaiting membership
+          const waitingVideos = await tx.queryAll<{ id: number; title: string }>(
+            `SELECT v.id, v.title
+             FROM videos v
+             WHERE v.user_id = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM campaigns c WHERE c.video_id = v.id AND c.status != 'cancelled'
+               )`,
+            [payment.user_id]
+          );
+          for (const wv of waitingVideos) {
+            const extraRef = `CMP-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+            const extraCid = await tx.insert(
+              `INSERT INTO campaigns (
+                 user_id, video_id, package_id, campaign_ref, title, duration_days,
+                 amount_paid, currency, payment_status, status, target_regions, deliverables_json
+               ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'paid', 'under_review', 'Global', ?)`,
+              [
+                payment.user_id,
+                Number(wv.id),
+                Number(cmpPkg!.id),
+                extraRef,
+                `${cmpPkg?.name || 'Creator VIP Club'}: ${String(wv.title).slice(0, 60)}`,
+                days,
+                payment.currency,
+                cmpPkg?.deliverables_json || '[]',
+              ]
+            );
+            await tx.execute(
+              `INSERT INTO campaign_activities (campaign_id, actor_type, actor_id, activity_type, summary, details)
+               VALUES (?, 'system', ?, 'membership_activated', 'Queued automatically with Creator VIP Membership', ?)`,
+              [extraCid, payment.user_id, `Activated alongside membership payment ${payment.tx_ref}.`]
+            );
+          }
+
           await tx.execute(
             `INSERT INTO notifications (user_id, title, message, category, link_path)
              VALUES (?, ?, ?, 'billing', '/campaigns')`,
             [
               payment.user_id,
               `Welcome to ${cmpPkg?.name || 'Creator VIP Club'}!`,
-              `Your $1 Creator VIP Club membership (${payment.tx_ref}) is now active! Your channel or video is queued for promotion on our platform.`,
+              `Your Creator VIP Membership (${payment.tx_ref}) is now active! Your submitted links are queued for promotion on our platform.`,
             ]
           );
         } else {

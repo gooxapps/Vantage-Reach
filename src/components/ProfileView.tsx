@@ -4,6 +4,7 @@ import {
   Bell,
   CheckCircle2,
   CreditCard,
+  ExternalLink,
   HelpCircle,
   Lock,
   LogOut,
@@ -11,11 +12,14 @@ import {
   Shield,
   Smartphone,
   User as UserIcon,
+  Youtube,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { api, formatCurrency, formatDateTime, formatStatusLabel } from '../lib/api';
 import { useSiteConfig } from '../lib/siteConfig';
+import { disconnectFirebaseGoogleAuth, signInWithGoogleYouTube } from '../lib/youtubeAuth';
 import type { NotificationRecord, PaymentRecord, UserSession } from '../types';
+import { GoogleYouTubeButton } from './GoogleYouTubeButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface ProfileViewProps {
@@ -52,6 +56,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [saving, setSaving] = useState(false);
+  const [ytLoading, setYtLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -148,6 +153,40 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     await api.post('/api/notifications/read-all');
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
     window.dispatchEvent(new CustomEvent('vantage:app-sync'));
+  };
+
+  const handleConnectYouTube = async () => {
+    setMessage('');
+    setError('');
+    setYtLoading(true);
+    try {
+      const { accessToken } = await signInWithGoogleYouTube();
+      const res = await api.post<{ youtubeChannel?: { title?: string } }>('/api/profile/connect-youtube', {
+        accessToken,
+      });
+      onUserUpdated();
+      setMessage(`Connected YouTube channel: ${res.youtubeChannel?.title || 'Verified'}.`);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to connect YouTube channel.');
+    } finally {
+      setYtLoading(false);
+    }
+  };
+
+  const handleDisconnectYouTube = async () => {
+    setMessage('');
+    setError('');
+    setYtLoading(true);
+    try {
+      await api.post('/api/profile/disconnect-youtube');
+      await disconnectFirebaseGoogleAuth();
+      onUserUpdated();
+      setMessage('Disconnected YouTube channel from your profile.');
+    } catch (err: any) {
+      setError(err?.message || 'Unable to disconnect YouTube channel.');
+    } finally {
+      setYtLoading(false);
+    }
   };
 
   return (
@@ -266,6 +305,86 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     : 'Sync Updates'}
             </span>
           </button>
+        </div>
+      </section>
+
+      {/* Connected YouTube Channel (Read-Only Verification) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          {user.youtubeChannel?.avatar ? (
+            <img
+              src={user.youtubeChannel.avatar}
+              alt={user.youtubeChannel.title}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-full object-cover border border-slate-200 shrink-0"
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <Youtube className="w-6 h-6" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">Connected YouTube Channel</h2>
+              {user.youtubeChannel?.verified && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Verified</span>
+                </span>
+              )}
+            </div>
+            {user.youtubeChannel?.verified ? (
+              <div className="mt-1 space-y-0.5">
+                <p className="text-sm font-semibold text-slate-800 truncate">{user.youtubeChannel.title}</p>
+                <p className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                  {user.youtubeChannel.handle && <span>{user.youtubeChannel.handle}</span>}
+                  {user.youtubeChannel.url && (
+                    <a
+                      href={user.youtubeChannel.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Open Channel</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed max-w-xl">
+                Connect your Google account (read-only) to display your verified YouTube channel name and avatar when watching and commenting in the Discovery Feed.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {user.youtubeChannel?.verified ? (
+            <>
+              <GoogleYouTubeButton
+                label="Switch Channel"
+                loadingLabel="Switching..."
+                loading={ytLoading}
+                onClick={handleConnectYouTube}
+              />
+              <button
+                type="button"
+                disabled={ytLoading}
+                onClick={handleDisconnectYouTube}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-slate-700 hover:text-red-700 disabled:opacity-60"
+              >
+                Disconnect
+              </button>
+            </>
+          ) : (
+            <GoogleYouTubeButton
+              label="Connect YouTube Channel"
+              loadingLabel="Connecting..."
+              loading={ytLoading}
+              onClick={handleConnectYouTube}
+            />
+          )}
         </div>
       </section>
 

@@ -14,10 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatCurrency, formatDate, formatDateTime, formatStatusLabel } from '../lib/api';
-import type { CampaignRecord } from '../types';
+import type { CampaignRecord, VideoRecord } from '../types';
 import { ThumbnailImage } from './BrandMark';
 
 interface CampaignsViewProps {
+  isVip?: boolean;
   onNavigate: (tab: string) => void;
 }
 
@@ -135,9 +136,10 @@ function getCampaignProgress(c: CampaignRecord): { show: boolean; percent: numbe
   return { show: false, percent: 0, caption: '' };
 }
 
-export const CampaignsView: React.FC<CampaignsViewProps> = ({ onNavigate }) => {
+export const CampaignsView: React.FC<CampaignsViewProps> = ({ isVip = false, onNavigate }) => {
   const [filter, setFilter] = useState<CampaignFilter>('all');
   const [campaigns, setCampaigns] = useState<CampaignRecord[]>([]);
+  const [submittedLinksCount, setSubmittedLinksCount] = useState(0);
   const [detail, setDetail] = useState<CampaignDetailResponse | null>(null);
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -147,8 +149,12 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({ onNavigate }) => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get<{ campaigns: CampaignRecord[] }>('/api/campaigns');
+      const [res, vidRes] = await Promise.all([
+        api.get<{ campaigns: CampaignRecord[] }>('/api/campaigns'),
+        api.get<{ videos: VideoRecord[] }>('/api/videos').catch(() => ({ videos: [] })),
+      ]);
       setCampaigns(res.campaigns || []);
+      setSubmittedLinksCount((vidRes.videos || []).length);
     } catch (err: any) {
       setError(err.message || 'Could not load your campaigns.');
     } finally {
@@ -348,18 +354,46 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({ onNavigate }) => {
           <div className="w-14 h-14 rounded-full bg-blue-50 text-[#2563EB] mx-auto flex items-center justify-center">
             <Rocket className="w-7 h-7" />
           </div>
-          <h2 className="text-lg font-bold text-slate-900 mt-4">No campaigns launched yet</h2>
+          <h2 className="text-lg font-bold text-slate-900 mt-4">
+            {!isVip && submittedLinksCount > 0
+              ? 'Membership Required Before Promotion Starts'
+              : 'No promotions started yet'}
+          </h2>
           <p className="text-sm text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
-            Drop your YouTube channel link or video link, then pay $1 to launch your promotion on our platform.
+            {!isVip && submittedLinksCount > 0
+              ? `You have ${submittedLinksCount} submitted ${submittedLinksCount === 1 ? 'link' : 'links'} saved. Join Creator VIP Membership to start promoting your content on our platform.`
+              : 'Drop your YouTube channel link or video link freely first, then join Creator VIP Membership to start your promotion.'}
           </p>
-          <button
-            type="button"
-            onClick={() => onNavigate('submit')}
-            className="mt-5 min-h-[48px] px-6 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold shadow-md shadow-blue-600/20 inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <Rocket className="w-4 h-4" />
-            <span>Drop Channel or Video Link</span>
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            {!isVip && submittedLinksCount > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('plans')}
+                  className="min-h-[48px] px-6 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold shadow-md shadow-blue-600/20 inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Rocket className="w-4 h-4" />
+                  <span>Join Membership</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('submit')}
+                  className="min-h-[48px] px-5 py-2.5 rounded-2xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50"
+                >
+                  Drop Another Link
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('submit')}
+                className="min-h-[48px] px-6 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold shadow-md shadow-blue-600/20 inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Rocket className="w-4 h-4" />
+                <span>Drop Channel or Video Link</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl bg-white border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] p-7 text-center">

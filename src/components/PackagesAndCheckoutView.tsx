@@ -17,6 +17,7 @@ import type { PackageRecord, VideoRecord } from '../types';
 import { ThumbnailImage } from './BrandMark';
 
 interface PackagesAndCheckoutViewProps {
+  isVip?: boolean;
   selectedVideoId: number | null;
   onSelectVideo: (id: number) => void;
   onSuccessNavigate: (tab: string) => void;
@@ -44,6 +45,7 @@ function isSafeHttpsUrl(url: string | null | undefined): url is string {
 }
 
 export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = ({
+  isVip = false,
   selectedVideoId,
   onSelectVideo,
   onSuccessNavigate,
@@ -81,7 +83,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
           setTab('seo_service');
         }
       })
-      .catch((err) => setError(err.message || 'Could not load promotion options.'))
+      .catch((err) => setError(err.message || 'Could not load membership options.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -97,10 +99,9 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
       (activeVideo.youtube_video_id?.startsWith('ch:') ||
         (activeVideo.channel_url && activeVideo.channel_url === activeVideo.url))
   );
-  const activeLinkUrl =
-    isChannelSubmission
-      ? activeVideo?.channel_url || activeVideo?.url
-      : activeVideo?.url || activeVideo?.channel_url;
+  const activeLinkUrl = isChannelSubmission
+    ? activeVideo?.channel_url || activeVideo?.url
+    : activeVideo?.url || activeVideo?.channel_url;
 
   const handleStartCheckout = async (pkgOverride?: PackageRecord) => {
     const pkgToBuy = pkgOverride || selectedPkg;
@@ -191,30 +192,38 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
-            {hasMultipleKinds ? 'Plans & Services' : 'Promote Your Channel or Video ($1)'}
+            {hasMultipleKinds
+              ? 'Plans & Services'
+              : isVip
+                ? 'Creator VIP Membership Active'
+                : 'Join Creator VIP Membership'}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             {hasMultipleKinds
               ? 'YouTube promotion campaigns and services'
-              : 'Complete your $1 membership payment below to promote your YouTube channel or video on our platform.'}
+              : isVip
+                ? 'Your membership is active — start promotions for your submitted links at no extra fee.'
+                : 'Join Creator VIP Club to activate promotion for your submitted YouTube channel or video links on our platform.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100">
-            {(['USD', 'NGN'] as const).map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setCurrency(c)}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-                  currency === c ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
+          {!isVip && (
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100">
+              {(['USD', 'NGN'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCurrency(c)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                    currency === c ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
 
           {videos.length > 1 && (
             <select
@@ -282,7 +291,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
           <div className="space-y-1">
             <p className="text-sm font-bold">Drop your channel link or video link first</p>
-            <p>Once you drop either a YouTube channel link or a video link, you can pay $1 right here to promote it.</p>
+            <p>Submit your YouTube channel link or video link first, then join Creator VIP Membership to activate promotion.</p>
           </div>
           <button
             type="button"
@@ -335,7 +344,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
         )
       )}
 
-      {/* Single-Page $1 Promotion Flow (No Double Modals when 1 Active Package Exists) */}
+      {/* Single-Page Membership Checkout Flow */}
       {isSinglePageFlow && singlePkg ? (
         <div className="rounded-2xl border border-amber-300 bg-white p-5 sm:p-6 shadow-[0_2px_12px_rgba(15,23,42,0.05)] space-y-5 max-w-2xl">
           {!checkoutSession ? (
@@ -346,14 +355,22 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                     <Crown className="w-4 h-4 text-amber-500" />
                     <span>{singlePkg.name}</span>
                   </div>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">{singlePkg.description}</p>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                    {isVip
+                      ? 'Your Creator VIP Club membership is active. Start promotion for this submitted link without any extra fee.'
+                      : singlePkg.description}
+                  </p>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
-                    {formatCurrency(currency === 'NGN' ? singlePkg.price_ngn : singlePkg.price_usd, currency)}
+                    {isVip
+                      ? 'Included'
+                      : formatCurrency(currency === 'NGN' ? singlePkg.price_ngn : singlePkg.price_usd, currency)}
                   </p>
                   {singlePkg.duration_days > 0 && (
-                    <span className="text-[11px] font-mono text-slate-500">{singlePkg.duration_days}-day promo</span>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {singlePkg.duration_days}-day membership
+                    </span>
                   )}
                 </div>
               </div>
@@ -367,7 +384,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                 ))}
               </ul>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div className={`grid grid-cols-1 ${isVip ? '' : 'sm:grid-cols-2'} gap-4 pt-1`}>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Target Audience Regions
@@ -380,29 +397,31 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Gateway</label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { id: 'flutterwave' as const, label: 'Flutterwave' },
-                      { id: 'paystack' as const, label: 'Paystack' },
-                      { id: 'sandbox' as const, label: 'Test' },
-                    ].map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setProvider(p.id)}
-                        className={`min-h-[44px] px-2 rounded-xl border text-xs font-semibold transition-colors ${
-                          provider === p.id
-                            ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                {!isVip && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Gateway</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { id: 'flutterwave' as const, label: 'Flutterwave' },
+                        { id: 'paystack' as const, label: 'Paystack' },
+                        { id: 'sandbox' as const, label: 'Test' },
+                      ].map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setProvider(p.id)}
+                          className={`min-h-[44px] px-2 rounded-xl border text-xs font-semibold transition-colors ${
+                            provider === p.id
+                              ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <button
@@ -414,15 +433,22 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                 <CreditCard className="w-4 h-4" />
                 <span>
                   {processing
-                    ? 'Starting Checkout...'
-                    : `Pay ${formatCurrency(currency === 'NGN' ? singlePkg.price_ngn : singlePkg.price_usd, currency)} & Promote Now`}
+                    ? isVip
+                      ? 'Activating Promotion...'
+                      : 'Starting Membership Checkout...'
+                    : isVip
+                      ? 'Start Promotion (Included with Membership)'
+                      : `Join Membership (${formatCurrency(
+                          currency === 'NGN' ? singlePkg.price_ngn : singlePkg.price_usd,
+                          currency
+                        )})`}
                 </span>
               </button>
             </>
           ) : (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold text-slate-900">Complete Your Promotion Payment</h2>
+                <h2 className="text-lg font-bold text-slate-900">Complete Membership Payment</h2>
                 <button
                   type="button"
                   onClick={() => setCheckoutSession(null)}
@@ -438,7 +464,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                   Reference: <strong className="font-mono text-slate-900">{checkoutSession.txRef}</strong>
                 </p>
                 <p className="text-slate-500">
-                  Plan: <strong className="text-slate-900">{checkoutSession.packageName}</strong>
+                  Membership: <strong className="text-slate-900">{checkoutSession.packageName}</strong>
                 </p>
                 <p className="text-slate-500">
                   Amount:{' '}
@@ -482,7 +508,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                     className="w-full min-h-[50px] rounded-2xl bg-[#2563EB] text-white text-sm font-semibold hover:bg-[#1D4ED8] disabled:opacity-60 inline-flex items-center justify-center gap-2 shadow-md shadow-blue-600/20"
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>{processing ? 'Activating Promotion...' : 'Confirm Payment & Launch Promotion'}</span>
+                    <span>{processing ? 'Activating Membership...' : 'Confirm Membership & Start Promotion'}</span>
                   </button>
                   <button
                     type="button"
@@ -516,13 +542,14 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
           >
             {filteredPackages.map((pkg) => {
               const price = currency === 'NGN' ? pkg.price_ngn : pkg.price_usd;
-              const isVip = pkg.code === 'vip_membership' || pkg.code.startsWith('vip_');
+              const isVipPkg = pkg.code === 'vip_membership' || pkg.code.startsWith('vip_');
               const isPopular = pkg.code === 'promo_7d' || pkg.code === 'seo_complete';
+              const freeViaVip = isVip && isVipPkg;
               return (
                 <div
                   key={pkg.id}
                   className={`rounded-2xl border p-5 flex flex-col justify-between bg-white ${
-                    isVip
+                    isVipPkg
                       ? 'border-amber-400 ring-1 ring-amber-400/30 bg-gradient-to-b from-amber-50/40 to-white'
                       : isPopular
                         ? 'border-blue-600 ring-1 ring-blue-600/15'
@@ -532,7 +559,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-base font-bold text-slate-900 inline-flex items-center gap-1.5">
-                        {isVip && <Crown className="w-4 h-4 text-amber-500 shrink-0" />}
+                        {isVipPkg && <Crown className="w-4 h-4 text-amber-500 shrink-0" />}
                         <span>{pkg.name}</span>
                       </h2>
                       {pkg.duration_days > 0 && (
@@ -541,7 +568,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                     </div>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{pkg.description}</p>
                     <p className="text-3xl font-bold text-slate-900 tabular-nums mt-4">
-                      {price <= 0 ? 'Included' : formatCurrency(price, currency)}
+                      {freeViaVip || price <= 0 ? 'Included' : formatCurrency(price, currency)}
                     </p>
 
                     <ul className="mt-4 pt-4 border-t border-slate-100 space-y-2">
@@ -557,16 +584,20 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                   <button
                     type="button"
                     disabled={videos.length === 0}
-                    onClick={() => setSelectedPkg(pkg)}
+                    onClick={() => (freeViaVip ? handleStartCheckout(pkg) : setSelectedPkg(pkg))}
                     className={`mt-6 w-full min-h-[44px] rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 ${
-                      isVip
+                      isVipPkg
                         ? 'bg-slate-900 text-white hover:bg-slate-800'
                         : isPopular
                           ? 'bg-blue-700 text-white hover:bg-blue-800'
                           : 'border border-slate-200 bg-slate-50 text-slate-900 hover:bg-slate-100'
                     }`}
                   >
-                    {isVip ? 'Pay $1 Membership & Promote' : 'Review Deliverables & Select'}
+                    {freeViaVip
+                      ? 'Start Promotion (Included)'
+                      : isVipPkg
+                        ? 'Join Creator VIP Membership'
+                        : 'Review Deliverables & Select'}
                   </button>
                 </div>
               );
@@ -729,7 +760,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
                   className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-60 inline-flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>{processing ? 'Verifying...' : 'Confirm Payment & Launch Promotion'}</span>
+                  <span>{processing ? 'Verifying...' : 'Confirm Membership & Start Promotion'}</span>
                 </button>
                 <button
                   type="button"

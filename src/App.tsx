@@ -8,6 +8,7 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronDown,
+  Compass,
   Crown,
   Home,
   LogOut,
@@ -23,6 +24,7 @@ import { AuthViews } from './components/AuthViews';
 import { BrandSplashScreen, VantageLogo } from './components/BrandMark';
 import { CampaignsView } from './components/CampaignsView';
 import { CustomerDashboard } from './components/CustomerDashboard';
+import { DiscoverFeedView } from './components/DiscoverFeedView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PackagesAndCheckoutView } from './components/PackagesAndCheckoutView';
 import { ProfileView } from './components/ProfileView';
@@ -42,11 +44,12 @@ import {
 } from './lib/api';
 import { useSiteConfig } from './lib/siteConfig';
 import { initVisitorTracker, trackScreenView } from './lib/visitorTracker';
+import { disconnectFirebaseGoogleAuth } from './lib/youtubeAuth';
 import type { NotificationRecord, UserSession } from './types';
 
-type NavTab = 'dashboard' | 'submit' | 'plans' | 'campaigns' | 'reports' | 'profile';
+type NavTab = 'dashboard' | 'discover' | 'submit' | 'plans' | 'campaigns' | 'reports' | 'profile';
 
-const VALID_TABS: NavTab[] = ['dashboard', 'submit', 'plans', 'campaigns', 'reports', 'profile'];
+const VALID_TABS: NavTab[] = ['dashboard', 'discover', 'submit', 'plans', 'campaigns', 'reports', 'profile'];
 const ACTIVE_TAB_KEY = 'vr_active_tab';
 
 function getInitials(fullName: string, email: string): string {
@@ -296,6 +299,7 @@ export default function App() {
     } catch {
       // Ignore network errors on sign out
     }
+    await disconnectFirebaseGoogleAuth();
     setAuthToken(null);
     setUser(null);
     setActiveTab('dashboard');
@@ -325,9 +329,10 @@ export default function App() {
   ): { tab: NavTab; label: string; videoId?: number } | null => {
     const p = (linkPath || '').trim();
     if (!p) return null;
+    if (p.includes('discover')) return { tab: 'discover', label: 'Open Discovery Feed' };
     if (p.includes('submit')) return { tab: 'submit', label: 'Drop Channel or Video' };
     if (p.includes('campaign') || p.includes('video')) return { tab: 'campaigns', label: 'View My Campaigns' };
-    if (p.includes('plan') || p.includes('seo')) return { tab: 'plans', label: 'Promote ($1 VIP)' };
+    if (p.includes('plan') || p.includes('seo')) return { tab: 'plans', label: 'Join Membership' };
     if (p.includes('report')) return { tab: 'reports', label: 'View Reports' };
     if (p.includes('profile')) return { tab: 'profile', label: 'Open Profile & Settings' };
     if (p === '/') return { tab: 'dashboard', label: 'Go to Dashboard' };
@@ -419,8 +424,9 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
+    { id: 'discover', label: 'Discover', icon: Compass },
     { id: 'submit', label: 'Drop Link', icon: PlusCircle },
-    { id: 'plans', label: 'Promote ($1 VIP)', icon: Crown },
+    { id: 'plans', label: 'VIP Membership', icon: Crown },
     { id: 'campaigns', label: 'My Campaigns', icon: Rocket },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
     { id: 'profile', label: 'Profile & Settings', icon: User },
@@ -654,11 +660,27 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleNavigate('discover')}
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  >
+                    <Compass className="w-4 h-4 text-slate-400" />
+                    <span>Discovery Feed</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('reports')}
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  >
+                    <BarChart2 className="w-4 h-4 text-slate-400" />
+                    <span>Performance Reports</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleNavigate('plans')}
                     className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
                   >
                     <Crown className="w-4 h-4 text-slate-400" />
-                    <span>Promote ($1 VIP)</span>
+                    <span>VIP Membership</span>
                   </button>
                   <div className="border-t border-slate-100 mt-1 pt-1">
                     <button
@@ -711,16 +733,28 @@ export default function App() {
             </div>
           )}
           {activeTab === 'dashboard' && <CustomerDashboard user={user} onNavigate={handleNavigate} />}
+          {activeTab === 'discover' && (
+            <DiscoverFeedView
+              user={user}
+              onUserUpdated={() => void refreshMe(false)}
+              onNavigate={handleNavigate}
+            />
+          )}
           {activeTab === 'submit' && (
             <SubmitVideoView
+              isVip={Boolean(user.isVip)}
+              onNavigate={handleNavigate}
               onSubmitted={(video) => {
                 setSelectedVideoId(video.id);
-                handleNavigate('plans', video.id);
+                setPaymentSyncSeq((n) => n + 1);
+                fetchNotifications();
+                void refreshMe(false);
               }}
             />
           )}
           {activeTab === 'plans' && (
             <PackagesAndCheckoutView
+              isVip={Boolean(user.isVip)}
               selectedVideoId={selectedVideoId}
               onSelectVideo={setSelectedVideoId}
               onPaymentSuccess={() => {
@@ -729,13 +763,15 @@ export default function App() {
                 fetchNotifications();
                 setPaymentBanner({
                   type: 'success',
-                  text: 'Payment verified! Your promotion is now queued in My Campaigns.',
+                  text: 'Creator VIP Membership active! Your submitted links are queued in My Campaigns.',
                 });
               }}
               onSuccessNavigate={(t) => handleNavigate(t)}
             />
           )}
-          {activeTab === 'campaigns' && <CampaignsView key={`cmp-${paymentSyncSeq}`} onNavigate={handleNavigate} />}
+          {activeTab === 'campaigns' && (
+            <CampaignsView key={`cmp-${paymentSyncSeq}`} isVip={Boolean(user.isVip)} onNavigate={handleNavigate} />
+          )}
           {activeTab === 'reports' && (
             <ReportsView selectedVideoId={selectedVideoId} onSelectVideo={setSelectedVideoId} />
           )}
@@ -923,20 +959,20 @@ export default function App() {
             )}
           </button>
 
-          {/* 2. Campaigns */}
+          {/* 2. Discover */}
           <button
             type="button"
-            onClick={() => handleNavigate('campaigns')}
-            aria-current={activeTab === 'campaigns' ? 'page' : undefined}
+            onClick={() => handleNavigate('discover')}
+            aria-current={activeTab === 'discover' ? 'page' : undefined}
             className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors ${
-              activeTab === 'campaigns' ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
+              activeTab === 'discover' ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Megaphone className={`w-5 h-5 ${activeTab === 'campaigns' ? 'fill-blue-100' : ''}`} />
-            <span className={`text-[11px] leading-none ${activeTab === 'campaigns' ? 'font-bold' : 'font-medium'}`}>
-              Campaigns
+            <Compass className={`w-5 h-5 ${activeTab === 'discover' ? 'fill-blue-100' : ''}`} />
+            <span className={`text-[11px] leading-none ${activeTab === 'discover' ? 'font-bold' : 'font-medium'}`}>
+              Discover
             </span>
-            {activeTab === 'campaigns' && (
+            {activeTab === 'discover' && (
               <span className="absolute -bottom-1.5 w-9 h-[3px] rounded-full bg-[#2563EB]" />
             )}
           </button>
@@ -965,20 +1001,20 @@ export default function App() {
             </span>
           </button>
 
-          {/* 4. Reports */}
+          {/* 4. Campaigns */}
           <button
             type="button"
-            onClick={() => handleNavigate('reports')}
-            aria-current={activeTab === 'reports' ? 'page' : undefined}
+            onClick={() => handleNavigate('campaigns')}
+            aria-current={activeTab === 'campaigns' ? 'page' : undefined}
             className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors ${
-              activeTab === 'reports' ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
+              activeTab === 'campaigns' ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <BarChart2 className="w-5 h-5" />
-            <span className={`text-[11px] leading-none ${activeTab === 'reports' ? 'font-bold' : 'font-medium'}`}>
-              Reports
+            <Megaphone className={`w-5 h-5 ${activeTab === 'campaigns' ? 'fill-blue-100' : ''}`} />
+            <span className={`text-[11px] leading-none ${activeTab === 'campaigns' ? 'font-bold' : 'font-medium'}`}>
+              Campaigns
             </span>
-            {activeTab === 'reports' && (
+            {activeTab === 'campaigns' && (
               <span className="absolute -bottom-1.5 w-9 h-[3px] rounded-full bg-[#2563EB]" />
             )}
           </button>

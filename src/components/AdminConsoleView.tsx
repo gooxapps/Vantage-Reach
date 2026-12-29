@@ -1024,7 +1024,7 @@ export const AdminConsoleView: React.FC<{
                 >
                   <option value="/">Dashboard</option>
                   <option value="/submit">Drop Channel or Video Link</option>
-                  <option value="/plans">Promote ($1 VIP)</option>
+                  <option value="/plans">VIP Membership</option>
                   <option value="/campaigns">My Campaigns</option>
                   <option value="/reports">Reports</option>
                   <option value="/profile">Profile &amp; Settings</option>

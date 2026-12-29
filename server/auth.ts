@@ -1,17 +1,70 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from './db.ts';
 
 const SESSION_COOKIE = 'vr_session';
-const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 365; // 365 days (stays signed in until user logs out)
+const SESSION_REFRESH_AGE_MS = 1000 * 60 * 60 * 24; // Refresh token once per 24h on active visits
 
+let persistedSessionSecret: string | null = null;
 let warnedMissingSessionSecret = false;
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecretFilePath(): string {
+  const baseDir = process.env.VERCEL ? '/tmp' : process.cwd();
+  return path.resolve(baseDir, 'data', '.session_secret');
+}
+
+export function readLocalSessionSecretFile(): string | null {
+  try {
+    const filePath = getSessionSecretFilePath();
+    if (fs.existsSync(filePath)) {
+      const val = fs.readFileSync(filePath, 'utf8').trim();
+      if (val.length >= 32) return val;
+    }
+  } catch {
+    // Ignore file read errors in read-only environments
+  }
+  return null;
+}
+
+export function writeLocalSessionSecretFile(secret: string): void {
+  try {
+    const filePath = getSessionSecretFilePath();
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(filePath, secret, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Ignore file write errors in read-only environments
+  }
+}
+
+export function setPersistentSessionSecret(secret: string): void {
+  const clean = String(secret || '').trim();
+  if (clean.length >= 32) {
+    persistedSessionSecret = clean;
+  }
+}
+
+// Synchronously seed from local secret file on boot if present
+persistedSessionSecret = readLocalSessionSecretFile();
 
 function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && configured !== 'replace-with-strong-random-secret') {
     return configured;
+  }
+  if (persistedSessionSecret && persistedSessionSecret.length >= 32) {
+    return persistedSessionSecret;
+  }
+  const fromFile = readLocalSessionSecretFile();
+  if (fromFile) {
+    persistedSessionSecret = fromFile;
+    return fromFile;
   }
   const envSeed =
     process.env.DATABASE_URL?.trim() ||
@@ -21,14 +74,14 @@ function getSessionSecret(): string {
     process.env.GEMINI_API_KEY?.trim() ||
     process.env.YOUTUBE_API_KEY?.trim() ||
     '';
+  if (envSeed) {
+    return crypto.createHmac('sha256', 'vantage-reach-session-fallback-v1').update(envSeed).digest('hex');
+  }
   if (!warnedMissingSessionSecret) {
     warnedMissingSessionSecret = true;
     console.warn(
-      '[security] SESSION_SECRET is not set; set SESSION_SECRET in environment variables for dedicated session signing.'
+      '[security] SESSION_SECRET is not set; using ephemeral fallback until database secret initializes.'
     );
-  }
-  if (envSeed) {
-    return crypto.createHmac('sha256', 'vantage-reach-session-fallback-v1').update(envSeed).digest('hex');
   }
   return EPHEMERAL_FALLBACK_SECRET;
 }
@@ -65,6 +118,11 @@ export function verifySessionToken(token: string): SessionPayload | null {
   } catch {
     return null;
   }
+}
+
+export function shouldRefreshSession(payload: SessionPayload): boolean {
+  const issuedAtApprox = payload.exp - SESSION_TTL_MS;
+  return Date.now() - issuedAtApprox >= SESSION_REFRESH_AGE_MS;
 }
 
 export function parseCookies(req: Request): Record<string, string> {
@@ -110,6 +168,15 @@ export function clearSessionCookie(res: Response, req?: Request) {
   } as any);
 }
 
+export interface YouTubeChannelIdentity {
+  id: string;
+  title: string;
+  handle: string;
+  avatar: string;
+  url: string;
+  verified: boolean;
+}
+
 export interface AuthedUser {
   id: number;
   email: string;
@@ -120,10 +187,12 @@ export interface AuthedUser {
   permissions: string[];
   isVip: boolean;
   vipExpiresAt: string | null;
+  youtubeChannel: YouTubeChannelIdentity | null;
 }
 
 export interface AuthRequest extends Request {
   user?: AuthedUser;
+  sessionPayload?: SessionPayload;
 }
 
 export async function loadUserById(userId: number): Promise<AuthedUser | null> {
@@ -134,6 +203,12 @@ export async function loadUserById(userId: number): Promise<AuthedUser | null> {
     full_name: string;
     vip_status: string | null;
     vip_expires_at: string | null;
+    youtube_channel_id: string | null;
+    youtube_channel_title: string | null;
+    youtube_channel_handle: string | null;
+    youtube_channel_avatar: string | null;
+    youtube_channel_url: string | null;
+    youtube_verified: number | null;
     admin_id: number | null;
     admin_active: number | null;
     role_name: string | null;
@@ -142,6 +217,12 @@ export async function loadUserById(userId: number): Promise<AuthedUser | null> {
     `SELECT u.id, u.email, u.status, COALESCE(p.full_name, '') AS full_name,
             COALESCE(p.vip_status, 'none') AS vip_status,
             COALESCE(p.vip_expires_at, '') AS vip_expires_at,
+            COALESCE(p.youtube_channel_id, '') AS youtube_channel_id,
+            COALESCE(p.youtube_channel_title, '') AS youtube_channel_title,
+            COALESCE(p.youtube_channel_handle, '') AS youtube_channel_handle,
+            COALESCE(p.youtube_channel_avatar, '') AS youtube_channel_avatar,
+            COALESCE(p.youtube_channel_url, '') AS youtube_channel_url,
+            COALESCE(p.youtube_verified, 0) AS youtube_verified,
             a.id AS admin_id, a.is_active AS admin_active,
             r.name AS role_name, r.permissions_json
      FROM users u
@@ -167,6 +248,18 @@ export async function loadUserById(userId: number): Promise<AuthedUser | null> {
   const isVipActive =
     row.vip_status === 'active' && (!vipExpiry || new Date(vipExpiry).getTime() > Date.now());
 
+  const hasChannel = Boolean(row.youtube_verified && (row.youtube_channel_id || row.youtube_channel_title));
+  const youtubeChannel: YouTubeChannelIdentity | null = hasChannel
+    ? {
+        id: String(row.youtube_channel_id || ''),
+        title: String(row.youtube_channel_title || ''),
+        handle: String(row.youtube_channel_handle || ''),
+        avatar: String(row.youtube_channel_avatar || ''),
+        url: String(row.youtube_channel_url || ''),
+        verified: Boolean(row.youtube_verified),
+      }
+    : null;
+
   return {
     id: Number(row.id),
     email: row.email,
@@ -177,6 +270,7 @@ export async function loadUserById(userId: number): Promise<AuthedUser | null> {
     permissions,
     isVip: isVipActive,
     vipExpiresAt: vipExpiry || null,
+    youtubeChannel,
   };
 }
 
@@ -202,6 +296,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       return res.status(401).json({ error: 'Account unavailable or suspended' });
     }
     req.user = user;
+    req.sessionPayload = payload;
     next();
   } catch (err) {
     next(err);
