@@ -55,7 +55,7 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
   const [packages, setPackages] = useState<PackageRecord[]>([]);
   const [videos, setVideos] = useState<VideoRecord[]>([]);
   const [currency, setCurrency] = useState<'USD' | 'NGN'>('USD');
-  const [provider, setProvider] = useState<'paystack' | 'flutterwave' | 'sandbox'>('flutterwave');
+  const [provider, setProvider] = useState<'flutterwave' | 'bank_transfer' | 'sandbox'>('flutterwave');
   const [targetRegions, setTargetRegions] = useState('Global (US, UK, Nigeria, Europe)');
   const [selectedPkg, setSelectedPkg] = useState<PackageRecord | null>(null);
 
@@ -67,12 +67,13 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
 
   useEffect(() => {
     Promise.all([
-      api.get<{ packages: PackageRecord[]; defaultProvider: 'paystack' | 'flutterwave' | 'sandbox' }>('/api/packages'),
+      api.get<{ packages: PackageRecord[]; defaultProvider: 'paystack' | 'flutterwave' | 'bank_transfer' | 'sandbox' }>('/api/packages'),
       api.get<{ videos: VideoRecord[] }>('/api/videos'),
     ])
       .then(([pkgRes, vidRes]) => {
         setPackages(pkgRes.packages);
-        setProvider(pkgRes.defaultProvider || 'flutterwave');
+        const prov = pkgRes.defaultProvider;
+        setProvider(prov === 'bank_transfer' ? 'bank_transfer' : 'flutterwave');
         setVideos(vidRes.videos);
         if (!selectedVideoId && vidRes.videos[0]) {
           onSelectVideo(vidRes.videos[0].id);
@@ -399,18 +400,17 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
 
                 {!isVip && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Gateway</label>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Method</label>
+                    <div className="grid grid-cols-2 gap-2">
                       {[
                         { id: 'flutterwave' as const, label: 'Flutterwave' },
-                        { id: 'paystack' as const, label: 'Paystack' },
-                        { id: 'sandbox' as const, label: 'Test' },
+                        { id: 'bank_transfer' as const, label: 'Local Bank Transfer' },
                       ].map((p) => (
                         <button
                           key={p.id}
                           type="button"
                           onClick={() => setProvider(p.id)}
-                          className={`min-h-[44px] px-2 rounded-xl border text-xs font-semibold transition-colors ${
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors ${
                             provider === p.id
                               ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
                               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -660,12 +660,11 @@ export const PackagesAndCheckoutView: React.FC<PackagesAndCheckoutViewProps> = (
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Provider</label>
-              <div className="grid grid-cols-3 gap-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Payment Method</label>
+              <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'flutterwave' as const, label: 'Flutterwave' },
-                  { id: 'paystack' as const, label: 'Paystack' },
-                  { id: 'sandbox' as const, label: 'Test Gateway' },
+                  { id: 'bank_transfer' as const, label: 'Local Bank Transfer' },
                 ].map((p) => (
                   <button
                     key={p.id}

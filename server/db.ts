@@ -1296,6 +1296,7 @@ async function seedInitialData(): Promise<void> {
       [
         '$1.00 one-time 30-day Creator VIP Club membership',
         'Unlocks promotion for your submitted YouTube channel & video links',
+        'Join our General WhatsApp Community Group: https://chat.whatsapp.com/FGBOjSo74zSDU3kC7jIaIY?s=cl&p=a&iam=2',
         'Campaign status updates & activity tracking on your dashboard',
         'Active Creator VIP Club member badge with no extra per-link fee',
       ],

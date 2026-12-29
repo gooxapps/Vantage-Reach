@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { db, sqlNow } from './db.ts';
 
-export type PaymentProviderName = 'paystack' | 'flutterwave' | 'sandbox';
+export type PaymentProviderName = 'paystack' | 'flutterwave' | 'bank_transfer' | 'sandbox';
 
 export interface InitPaymentParams {
   userId: number;
@@ -192,17 +192,18 @@ export async function initializePayment(params: InitPaymentParams) {
     };
   }
 
-  // Test / Sandbox Checkout Mode when live merchant keys are not set in environment or Admin settings
   const payment = await db.queryOne(`SELECT * FROM payments WHERE id = ?`, [paymentId]);
+  const isBankTransfer = params.provider === 'bank_transfer';
   return {
     payment,
-    mode: 'sandbox_checkout' as const,
+    mode: isBankTransfer ? ('bank_transfer_checkout' as const) : ('sandbox_checkout' as const),
     checkoutUrl: null,
     requiresServerVerify: true,
-    notice:
-      params.provider === 'sandbox'
+    notice: isBankTransfer
+      ? 'Please transfer the exact amount ($1.00 USD or ₦1,600 NGN) to our official Vantage Talent Search Global corporate bank account. Click confirm below once transferred.'
+      : params.provider === 'sandbox'
         ? 'Using Sandbox Checkout for server-side verification testing.'
-        : `${params.provider.toUpperCase()} live secret key is not connected yet. Add your ${params.provider.toUpperCase()} keys in Admin Console → Flutterwave & APIs (or server environment) to accept live payments, or use Sandbox Verification below.`,
+        : `${params.provider.toUpperCase()} live secret key is not connected yet. Add your keys in Admin Console → Flutterwave & APIs.`,
   };
 }
 
